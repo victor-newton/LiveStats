@@ -1,20 +1,22 @@
 // @ts-check
-// Tela Inscritos: canal lido (o detectado pelos cookies ou o escolhido pelo dono, D54), cookies do Studio, aparência do contador
-// (sempre visível, com prévia) e links. O conteúdo colado nos cookies é segredo: só existe no textarea e na requisição.
+// Tela Inscritos: canal lido (o detectado pelos cookies ou o escolhido pelo dono, D54), cookies do Studio e os links: o overlay do
+// contador com a miniatura e o botão Visual (D72: modelo, fonte e cores num editor só) e os JSON. O conteúdo colado nos cookies
+// é segredo: só existe no textarea e na requisição.
 
 import { api, errorText } from './api.js';
 import { byId, showMessage, clearMessage } from './dom.js';
 import { h } from './h.js';
-import { fontDropdown, setFontValue } from './fonts.js';
 import { titleTip } from './infotip.js';
 import {
   write, requestRefresh, sessionLost, isPasswordRequired, passwordRequired,
 } from './net.js';
 import { subscribersEndpoints } from './endpoints.js';
 import {
-  armedButton, colorField, overlayPreview, linkItem, toast,
+  armedButton, toast,
 } from './ui.js';
 import { subsCards } from './parts.js';
+import { cartaoOverlay, cartaoJson, abrirVisual } from './visual.js';
+import { equilibrar } from './grade.js';
 import { state, subsNow, counterNeverConfigured } from './store.js';
 import {
   inheritNumbers, relTime, safeColor, toEpoch,
@@ -24,7 +26,6 @@ import {
 const R = {};
 let sig = '';
 let linksKey = '';
-let dirty = false;
 let channelDirty = false;
 
 /** Instante (s) em que o dono salvou cookies ou canal aqui; zero = nada em andamento. Vale até a 1ª leitura boa depois disso. */
@@ -102,24 +103,6 @@ export function initInscritos() {
     h('div', { class: 'field' }, h('label', { for: 'cookiesInput', text: 'JSON de cookies do EditThisCookie' }), R.area),
     h('div', { class: 'form-actions' }, R.ckBtn), R.ckMsg);
 
-  // aparência (sempre visível, com prévia)
-  R.font = fontDropdown('font-subs');
-  R.color = colorField('Cor do texto', '#FFFFFF', () => { dirty = true; preview(); });
-  R.pv = overlayPreview({ counter: true });
-  R.font.addEventListener('change', () => { dirty = true; preview(); });
-  R.lookBtn = h('button', { type: 'button', class: 'btn btn-primary', id: 'lookBtn', text: 'Salvar aparência' });
-  R.lookOk = h('span', { class: 'save-msg', id: 'lookOk', role: 'status', hidden: true, text: '✓ Aparência salva' });
-  R.lookErr = h('p', { class: 'msg err', id: 'lookErr', role: 'alert', hidden: true });
-  R.lookBtn.addEventListener('click', () => void saveLooks());
-  const lookCard = h('div', { class: 'card glow-card acc-fuchsia' },
-    h('div', { class: 'card-h' }, titleTip('h2', 'Aparência do contador', 'Vale para o overlay /contador e para o JSON com aparência. A prévia muda na hora.')),
-    h('div', { class: 'look-grid' },
-      h('div', { class: 'stack' },
-        h('div', { class: 'field' }, h('label', { for: 'font-subs', text: 'Fonte' }), R.font),
-        R.color.root,
-        h('div', { class: 'form-actions' }, R.lookBtn, R.lookOk), R.lookErr),
-      R.pv.root));
-
   // canal para ler (D54): vazio = o canal padrão dos cookies; o contador de outro usuário nunca aparece aqui
   R.chNow = h('p', { class: 'channel-now', id: 'channelNow', role: 'status' });
   R.chBadge = h('span', { class: 'status-badge ok chosen-badge', id: 'channelChosen', text: 'canal escolhido', hidden: true });
@@ -144,14 +127,15 @@ export function initInscritos() {
         h('p', { class: 'hint', text: 'Cole o link do Studio do canal (ex.: studio.youtube.com/channel/UC...) ou o ID. Vazio = o canal padrão dos cookies.' })),
       h('div', { class: 'form-actions' }, R.chBtn, R.chAuto, R.chOk), R.chErr));
 
-  R.links = h('div', { class: 'links-grid', id: 'subsLinks' });
+  R.links = h('div', { class: 'vp-grade', id: 'subsLinks' });
+  equilibrar(R.links); // overlay + os 2 JSON lado a lado (D67: sem cartão sozinho numa linha)
   R.off = h('div', { class: 'card glow-card acc-amber', id: 'counterOff', hidden: true },
     h('div', { class: 'card-h' }, h('div', null, h('h2', { text: 'Contador desativado' }), h('p', { text: 'O contador de inscritos não está liberado para a sua conta. Fale com o administrador do painel.' }))));
   R.body = h('div', { class: 'screen-body', id: 'counterBody' },
     R.connect, R.cards,
     h('div', { class: 'grid-2' }, cookieCard, channelCard),
-    lookCard,
-    h('div', { class: 'card glow-card acc-indigo' }, h('div', { class: 'card-h' }, h('div', null, h('h2', { text: 'Links do contador' }))), R.links));
+    h('div', { class: 'card vp-secao' },
+      h('div', { class: 'vp-secao-h' }, h('h2', { text: 'Links do contador' }), h('span', { class: 'hint', text: 'o overlay para o OBS e o vMix e os dados em JSON' })), R.links));
   byId('scr-inscritos').replaceChildren(
     h('div', { class: 'head' }, titleTip('h1', 'Contador', 'O canal é o descoberto pelos cookies do YouTube Studio, ou o que você escolher. Só YouTube, um canal.')),
     R.off, R.body);
@@ -161,25 +145,21 @@ export function initInscritos() {
 export function resetInscritos() {
   sig = '';
   linksKey = '';
-  dirty = false;
   channelDirty = false;
   connectingSince = 0;
   if (!R.area) return;
   R.area.value = '';
   clearMessage(R.ckMsg);
-  clearMessage(R.lookErr);
   clearMessage(R.chErr);
   clearMessage(R.chState);
   R.chInput.value = '';
   R.chNow.textContent = '';
   R.chBadge.hidden = true;
   R.chOk.hidden = true;
-  R.lookOk.hidden = true;
   R.origin.hidden = true;
   R.origin.textContent = '';
   R.cards.replaceChildren();
   R.links.replaceChildren();
-  R.color.set('#FFFFFF');
   R.off.hidden = true;
 }
 
@@ -206,15 +186,6 @@ export async function fetchExtra() {
   const resp = await api('GET', '/api/admin/subscribers/history');
   if (resp.ok && resp.data) state.subHist = resp.data;
   return [resp];
-}
-
-function preview() {
-  const c = state.counter;
-  R.pv.update({
-    likes: null, goal: null, viewers: subsNow(),
-    bar: '#FFFFFF', text: R.color.get() || R.color.last(), font: R.font.value,
-  });
-  void c;
 }
 
 function renderOrigin() {
@@ -272,18 +243,57 @@ export function render(first) {
   const nunca = counterNeverConfigured(c);
   R.badge.textContent = loaded ? `${ck.count} cookies carregados` : nunca ? 'Contador não configurado' : 'Nenhum cookie: o scraper não está autenticado';
   R.badge.className = `status-badge ${loaded ? 'ok' : nunca ? 'off' : 'bad'}`;
-  if (!dirty && c) {
-    setFontValue(R.font, c.font);
-    R.color.set(safeColor(c.text_color, '#FFFFFF'));
-  }
   renderChannel(c);
-  preview();
   const links = counterLinks();
-  const lk = JSON.stringify(links);
+  const vis = visualContador(c);
+  const agora = subsNow();
+  const lk = JSON.stringify([links, vis, agora]);
   if (first || lk !== linksKey) {
     linksKey = lk;
-    R.links.replaceChildren(...links.map(([label, url]) => linkItem(label, url, 'link-card')));
+    const url = (/** @type {string} */ label) => { const x = links.find(([l]) => l === label); return x ? String(x[1]) : null; };
+    const overlay = url('Overlay do contador');
+    const valores = { valor: typeof agora === 'number' ? agora : null };
+    const overlayCard = overlay ? [cartaoOverlay({
+      titulo: 'Overlay do contador', url: overlay, metrica: 'subs', visual: vis, valores, onVisual: () => editarContador(vis, valores),
+    })] : [];
+    const txt = typeof agora === 'number' ? agora.toLocaleString('pt-BR') : '—';
+    const crus = url('Inscritos (JSON)');
+    const comAparencia = url('JSON com aparência');
+    R.links.replaceChildren(...overlayCard,
+      ...(crus ? [cartaoJson({ titulo: 'Inscritos (JSON)', descricao: 'Só o número de inscritos, já formatado.', url: crus,
+        campos: [['inscritos', txt]], exemplo: { inscritos: txt, raw: txt, atualizado_em: new Date().toISOString() } })] : []),
+      ...(comAparencia ? [cartaoJson({ titulo: 'JSON com aparência', descricao: 'O mesmo, com a fonte, as cores e o modelo do overlay.', url: comAparencia,
+        campos: [['inscritos', txt], ['font', vis.font], ['model', vis.model]],
+        exemplo: { inscritos: txt, raw: txt, font: vis.font, text_color: vis.text_color, color: vis.color, model: vis.model } })] : []));
   }
+}
+
+/** O visual guardado do overlay do contador (D72). @param {any} c @returns {import('./visual.js').Visual} */
+function visualContador(c) {
+  return {
+    model: c && typeof c.model === 'string' ? c.model : 'padrao',
+    font: c && typeof c.font === 'string' ? c.font : 'Roboto',
+    color: safeColor(c && c.color, '#FF0033'),
+    text_color: safeColor(c && c.text_color, '#FFFFFF'),
+    goal_name: '',
+  };
+}
+
+/** @param {import('./visual.js').Visual} vis @param {any} valores */
+function editarContador(vis, valores) {
+  abrirVisual({
+    metrica: 'subs',
+    onde: 'Vale para o overlay /contador e para o JSON com aparência.',
+    atual: vis,
+    valores,
+    salvar: async (v, erro) => {
+      const resp = await write('PUT', '/api/admin/counter', { model: v.model, font: v.font, color: v.color, text_color: v.text_color }, erro);
+      if (!resp) return false;
+      toast('Visual salvo: o overlay já muda no OBS');
+      void requestRefresh();
+      return true;
+    },
+  });
 }
 
 /**
@@ -362,20 +372,4 @@ async function saveCookies() {
   } finally {
     R.ckBtn.disabled = false;
   }
-}
-
-async function saveLooks() {
-  clearMessage(R.lookErr);
-  R.lookOk.hidden = true;
-  const txt = R.color.get();
-  if (!txt) { showMessage(R.lookErr, 'Cor inválida: use o formato #RRGGBB.'); return; }
-  R.lookBtn.disabled = true;
-  const resp = await write('PUT', '/api/admin/counter', { font: R.font.value, text_color: txt }, R.lookErr);
-  R.lookBtn.disabled = false;
-  if (!resp) return;
-  dirty = false;
-  R.lookOk.hidden = false;
-  window.setTimeout(() => { R.lookOk.hidden = true; }, 2500);
-  toast('Aparência salva');
-  void requestRefresh();
 }

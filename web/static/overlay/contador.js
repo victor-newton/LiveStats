@@ -5,6 +5,42 @@
 // absoluto da api e monta o carrossel sem HTML em texto.
 
 import { aplicarAparencia } from './aparencia.js';
+import { lerVisual, visualSalvo, criarModelo } from './modelos.js';
+
+// D71: com &modelo= o contador usa outro visual (fonte/cores do link); sem ele, o carrossel abaixo fica como era.
+// D72: sem &modelo= vale o visual guardado no painel (model/color/font/text_color do JSON) e ele troca sozinho.
+const VISUAL = lerVisual(location.search, 'subs');
+const ALVO = document.getElementById('contador');
+/** @type {ReturnType<typeof criarModelo> | null} */
+let MODELO = null;
+/** null = o link manda; '' = Padrão (ou ainda não leu); senão, o visual guardado em uso */
+let chaveSalva = VISUAL === null ? '' : null;
+
+/** @param {import('./modelos.js').Visual | null} v */
+function usarVisual(v) {
+  if (!ALVO) return;
+  if (v === null) {
+    MODELO = null;
+    ALVO.id = 'contador';
+    ALVO.style.removeProperty('filter');
+    ALVO.replaceChildren();
+    valorAtual = null; // o carrossel do Padrão é montado de novo na próxima leitura
+    return;
+  }
+  ALVO.id = 'contador-modelo';
+  ALVO.style.setProperty('filter', 'none');
+  MODELO = criarModelo(ALVO, 'subs', v);
+}
+
+/** D72 @param {any} data */
+function seguirSalvo(data) {
+  if (chaveSalva === null) return;
+  const v = visualSalvo(data, 'subs');
+  const chave = v === null ? '' : JSON.stringify(v);
+  if (chave === chaveSalva) return;
+  chaveSalva = chave;
+  usarVisual(v);
+}
 
 // v4 (D51): `?contador={id}` (só dígitos) escolhe o contador de um usuário; ausente (ou inválido) = o contador 1, do mestre.
 const PARAM_CONTADOR = new URLSearchParams(location.search).get('contador');
@@ -99,6 +135,12 @@ async function atualizar() {
     const res = await fetch(`${URL_JSON}?t=${Date.now()}`);
     if (!res.ok) return;
     const data = await res.json();
+    seguirSalvo(data);
+    if (MODELO !== null) {
+      const n = typeof data.inscritos === 'string' ? parseInt(data.inscritos.replace(/\D/g, ''), 10) : NaN;
+      if (Number.isSafeInteger(n)) MODELO.mostrar({ valor: n });
+      return;
+    }
     const container = document.getElementById('contador');
     if (!container) return;
     aplicarAparencia(container, data); // fonte e cor (D35): a cada leitura, mesmo sem mudar o número
@@ -127,5 +169,6 @@ async function atualizar() {
   }
 }
 
+if (VISUAL !== null) usarVisual(VISUAL); // sem modelo no link, o Padrão fica como era até a 1ª leitura
 atualizar();
 setInterval(atualizar, INTERVALO_MS);

@@ -1,15 +1,18 @@
 // @ts-check
 // Cartão "Chat do conjunto" (D57), no fim da página do conjunto. Só aparece com a chave ligada (Configurar conjunto).
-// Mostra: lives que entram no chat (um interruptor por live, gravado na hora), galeria dos 11 temas, aparência e
-// filtros, endereço do overlay com Copiar e "Salvar chat". Nenhuma mensagem de chat passa pelo painel: as miniaturas
-// usam textos de exemplo. Dado do servidor só entra por textContent/atributos; cor e rotação por CSSOM (CSP).
+// Mostra: lives que entram no chat (um interruptor por live, gravado na hora), galeria dos 16 temas com a prévia ao lado,
+// aparência (fonte, cores próprias e hora, D72) e filtros, endereço do overlay com Copiar e "Salvar chat". É o ÚNICO lugar
+// do visual do chat. Nenhuma mensagem de chat passa pelo painel: a prévia e as miniaturas usam textos de exemplo. Dado do
+// servidor só entra por textContent/atributos; cor, fonte e rotação por CSSOM (CSP).
 
 import { api } from './api.js';
 import { h, s, setStyle } from './h.js';
 import { dropdown } from './dropdown.js';
 import { infoTip } from './infotip.js';
 import { write, requestRefresh, sessionLost } from './net.js';
-import { linkItem, toast } from './ui.js';
+import { linkItem, toast, colorField } from './ui.js';
+import { listaFontes, fontStack } from './fonts.js';
+import { chatMudou } from './conjlinks.js';
 import {
   state, liveName, sortedLives, hasFeature,
 } from './store.js';
@@ -33,16 +36,20 @@ const PLAT = /** @type {Record<string, {nome: string, sigla: string, cor: string
   },
 });
 const PLAT_KEY = /** @type {Record<string, string>} */ ({ youtube: 'yt', twitch: 'tw', kick: 'kk' });
-const THEMES = [['cartoon', 'Cartoon'], ['adesivo', 'Adesivo'], ['pixel', 'Pixel'], ['postit', 'Post-it'], ['chiclete', 'Chiclete'], ['classico', 'Clássico'], ['balao', 'Balão'], ['vidro', 'Vidro'], ['minimal', 'Minimal'], ['terminal', 'Terminal'], ['rodape', 'Rodapé']];
+const THEMES = [['cartoon', 'Cartoon'], ['adesivo', 'Adesivo'], ['pixel', 'Pixel'], ['postit', 'Post-it'], ['chiclete', 'Chiclete'], ['classico', 'Clássico'], ['balao', 'Balão'], ['vidro', 'Vidro'], ['minimal', 'Minimal'], ['terminal', 'Terminal'], ['rodape', 'Rodapé'],
+  ['coluna', 'Coluna'], ['placas', 'Placas'], ['linha', 'Linha'], ['divisor', 'Divisor'], ['capsula', 'Cápsula']];
+/** D72: os 5 temas discretos que antes só existiam pelo link. */
+const NOVOS = new Set(['coluna', 'placas', 'linha', 'divisor', 'capsula']);
 const SAMPLE = [
   { p: 'yt', name: 'gabi_fps', color: '#FFB020', text: 'que jogada!!', rot: -2 },
   { p: 'tw', name: 'Rafa Souza', color: '#4CC9F0', text: 'GG demais', rot: 1.6 },
 ];
+const SAMPLE_PREVIA = [...SAMPLE, { p: 'kk', name: 'leo.k', color: '#53FC18', text: 'manda o replay', rot: -1 }];
 const LIFETIMES = [[0, 'Só quando sair da tela'], [10, '10 segundos'], [30, '30 segundos'], [60, '1 minuto']];
 const NAME_OK = /^[a-z0-9_.-]{1,40}$/;
 const SAVED_MS = 2500;
 
-/** @typedef {{theme: string, font_size: number, logo_style: string, name_color: string, lifetime_s: number, show_roles: boolean, hide_commands: boolean, ignored_users: string[], max_rate: number}} ChatCfg */
+/** @typedef {{theme: string, font_size: number, logo_style: string, name_color: string, lifetime_s: number, show_roles: boolean, hide_commands: boolean, ignored_users: string[], max_rate: number, font: string, color: string, text_color: string, show_time: boolean}} ChatCfg */
 
 /** @type {Record<string, any>} */
 const R = {};
@@ -66,6 +73,7 @@ function defaults() {
   return {
     theme: 'classico', font_size: 18, logo_style: 'cor', name_color: 'usuario', lifetime_s: 0, show_roles: true,
     hide_commands: true, ignored_users: ['nightbot', 'streamelements', 'moobot', 'streamlabs', 'botrix'], max_rate: 8,
+    font: '', color: '', text_color: '', show_time: false,
   };
 }
 
@@ -138,7 +146,7 @@ function miniMsg(m, theme) {
   const nc = cur.name_color === 'usuario' ? m.color : cur.name_color === 'plataforma' ? PLAT[m.p].cor : '#ffffff';
   const msg = h('div', { class: 'cm-msg', 'data-p': m.p });
   if (theme === 'adesivo' || theme === 'postit') setStyle(msg, { '--rot': `${m.rot}deg` });
-  if (theme === 'terminal') msg.append(h('span', { class: 'cm-hora', text: '21:40' }));
+  if (theme === 'terminal' || cur.show_time) msg.append(h('span', { class: 'cm-hora', text: '21:40' }));
   const who = h('span', { class: 'cm-who' });
   if (cur.logo_style === 'sigla') who.append(h('span', { class: 'cm-sigla', 'data-p': m.p, text: PLAT[m.p].sigla }));
   else who.append(logoSvg(m.p, cur.logo_style === 'mono'));
@@ -149,15 +157,59 @@ function miniMsg(m, theme) {
   return msg;
 }
 
+/** O chat de exemplo num tema. @param {string} id @param {typeof SAMPLE} msgs */
+function exemplo(id, msgs) {
+  if (id === 'rodape') {
+    const track = h('div', { class: 'cm-track' }, ...msgs.map((m) => miniMsg(m, id)));
+    return h('div', { class: 'cm-band' }, h('div', { class: 'cm-band-tag', text: 'Chat' }), h('div', { class: 'cm-band-view' }, track));
+  }
+  return h('div', { class: `cm-chat cm-t-${id}` }, h('div', { class: 'cm-list' }, ...msgs.map((m) => miniMsg(m, id))));
+}
+
+/** Fonte e cores escolhidas (D72) num contêiner de exemplo: CSSOM + classes que fazem valer nos temas antigos. @param {HTMLElement} el */
+function aparencia(el) {
+  for (const [k, v] of [['--cm-ff', cur.font ? fontStack(cur.font) : ''], ['--cm-tx', cur.text_color], ['--cm-accent', cur.color]]) {
+    if (v) el.style.setProperty(k, v);
+    else el.style.removeProperty(k);
+  }
+  el.classList.toggle('cm-com-fonte', !!cur.font);
+  el.classList.toggle('cm-com-texto', !!cur.text_color);
+}
+
 function renderMinis() {
   for (const { id, mini } of minis) {
-    if (id === 'rodape') {
-      const track = h('div', { class: 'cm-track' }, ...SAMPLE.map((m) => miniMsg(m, id)));
-      mini.replaceChildren(h('div', { class: 'cm-band' }, h('div', { class: 'cm-band-tag', text: 'Chat' }), h('div', { class: 'cm-band-view' }, track)));
-    } else {
-      mini.replaceChildren(h('div', { class: `cm-chat cm-t-${id}` }, h('div', { class: 'cm-list' }, ...SAMPLE.map((m) => miniMsg(m, id)))));
-    }
+    mini.replaceChildren(exemplo(id, SAMPLE));
+    aparencia(mini);
   }
+  pintarPrevia();
+}
+
+/**
+ * Miniatura do chat com uma configuração salva (cartão do overlay do chat na aba Links). Não mexe no que está sendo editado.
+ * @param {any} c configuração vinda do servidor
+ * @returns {HTMLElement}
+ */
+export function miniChat(c) {
+  const salvo = cur;
+  cur = { ...defaults(), ...fromServer({ ...defaults(), ...c }) };
+  const el = h('div', { class: 'chat-mini vp-chat-mini', 'aria-hidden': 'true' }, exemplo(cur.theme, SAMPLE_PREVIA));
+  aparencia(el);
+  cur = salvo;
+  return el;
+}
+
+/** Nome do tema para mostrar. @param {string} id */
+export function nomeTema(id) {
+  const t = THEMES.find(([k]) => k === id);
+  return t ? t[1] : id;
+}
+
+/** A prévia grande, no tema escolhido. */
+function pintarPrevia() {
+  if (!R.previaPalco) return;
+  R.previaPalco.replaceChildren(exemplo(cur.theme, SAMPLE_PREVIA));
+  aparencia(R.previaPalco);
+  R.previaPalco.dataset.tema = cur.theme;
 }
 
 /** @param {string} id */
@@ -165,6 +217,7 @@ function paintTheme(id) {
   for (const t of R.gallery.children) t.setAttribute('aria-checked', String(/** @type {HTMLElement} */ (t).dataset.id === id));
   const found = THEMES.find(([k]) => k === id);
   R.themeName.textContent = found ? found[1] : '';
+  pintarPrevia();
 }
 
 // ---------------------------------------------------------------------------------------------- tags de ignorados
@@ -218,8 +271,25 @@ function paint() {
   setSwitch(R.cmd, cur.hide_commands);
   R.rate.value = String(cur.max_rate);
   R.rateOut.textContent = `${cur.max_rate}/s`;
+  pintarFontes();
+  R.fonte.setValue(cur.font);
+  const proprias = !!(cur.color || cur.text_color);
+  setSwitch(R.proprias, proprias);
+  R.coresBox.hidden = !proprias;
+  if (cur.color) R.corDestaque.set(cur.color);
+  if (cur.text_color) R.corTexto.set(cur.text_color);
+  setSwitch(R.hora, cur.show_time);
   renderTags();
   renderMinis();
+}
+
+/** Opções de fonte: "Do tema" e a lista fechada do servidor (que pode chegar depois). */
+function pintarFontes() {
+  const nomes = listaFontes();
+  const chave = nomes.join('|');
+  if (R.fonteChave === chave) return;
+  R.fonteChave = chave;
+  R.fonte.setOptions([{ value: '', text: 'Do tema' }, ...nomes.map((n) => ({ value: n, text: n, font: fontStack(n) }))]);
 }
 
 /** @param {ChatCfg} c */
@@ -227,6 +297,8 @@ function fromServer(c) {
   return {
     theme: c.theme, font_size: c.font_size, logo_style: c.logo_style, name_color: c.name_color, lifetime_s: c.lifetime_s,
     show_roles: c.show_roles, hide_commands: c.hide_commands, ignored_users: [...c.ignored_users], max_rate: c.max_rate,
+    font: typeof c.font === 'string' ? c.font : '', color: typeof c.color === 'string' ? c.color : '',
+    text_color: typeof c.text_color === 'string' ? c.text_color : '', show_time: c.show_time === true,
   };
 }
 
@@ -240,7 +312,7 @@ export function initChat() {
   for (const [id, nome] of THEMES) {
     const mini = h('div', { class: 'chat-mini' });
     const tile = h('button', { type: 'button', class: 'chat-tile', role: 'radio', 'aria-checked': 'false', 'data-id': id },
-      mini, h('div', { class: 'chat-lab' }, h('b', { text: nome }), h('i', { 'aria-hidden': 'true', text: '✓' })));
+      mini, h('div', { class: 'chat-lab' }, h('b', { text: nome }), NOVOS.has(id) ? h('span', { class: 'chat-novo', text: 'novo' }) : null, h('i', { 'aria-hidden': 'true', text: '✓' })));
     tile.addEventListener('click', () => { cur.theme = id; paintTheme(id); markDirty(); });
     minis.push({ id, mini });
     R.gallery.append(tile);
@@ -259,6 +331,24 @@ export function initChat() {
   R.rate = h('input', { type: 'range', id: 'chatRate', min: 1, max: 50, step: 1, value: 8 });
   R.rateOut = h('output', { for: 'chatRate', text: '8/s' });
   R.rate.addEventListener('input', () => { cur.max_rate = Number(R.rate.value); R.rateOut.textContent = `${cur.max_rate}/s`; markDirty(); });
+  // D72: fonte, cores próprias e hora (o visual do chat fica só aqui)
+  const fonte = dropdown({ id: 'chatFonte', label: 'Fonte', className: 'select', options: [{ value: '', text: 'Do tema' }], value: '' });
+  R.fonte = fonte;
+  fonte.el.addEventListener('change', () => { cur.font = fonte.el.value; markDirty(); renderMinis(); });
+  R.corDestaque = colorField('Cor de destaque', '#FF3355', (x) => { cur.color = x; markDirty(); renderMinis(); });
+  R.corTexto = colorField('Cor do texto', '#FFFFFF', (x) => { cur.text_color = x; markDirty(); renderMinis(); });
+  R.coresBox = h('div', { class: 'row2 colors chat-cores', hidden: true }, R.corDestaque.root, R.corTexto.root);
+  R.proprias = toggleSwitch('Usar cores próprias', false, (on) => {
+    setSwitch(R.proprias, on);
+    R.coresBox.hidden = !on;
+    cur.color = on ? (R.corDestaque.get() || '#FF3355') : '';
+    cur.text_color = on ? (R.corTexto.get() || '#FFFFFF') : '';
+    markDirty();
+    renderMinis();
+  });
+  R.hora = toggleSwitch('Mostrar a hora', false, (on) => { cur.show_time = on; setSwitch(R.hora, on); markDirty(); renderMinis(); });
+  R.previaPalco = h('div', { class: 'chat-mini chat-previa-palco', 'aria-hidden': 'true' });
+  R.previa = h('div', { class: 'chat-previa' }, h('span', { class: 'chat-previa-tag', text: 'Prévia' }), R.previaPalco);
   R.tags = h('div', { class: 'chat-tags', id: 'chatTags' });
   R.ign = h('input', { type: 'text', id: 'chatIgn', placeholder: 'Digite um nome e aperte Enter', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', maxlength: 40 });
   R.ign.addEventListener('keydown', (/** @type {KeyboardEvent} */ ev) => {
@@ -283,11 +373,15 @@ export function initChat() {
     h('p', { class: 'card-note', text: 'Junta num overlay só o chat das lives escolhidas abaixo. As mensagens passam e somem; nada fica guardado. Para desligar, use Configurar conjunto.' }),
     h('div', { class: 'chat-sec' }, h('div', { class: 'chat-sec-t' }, 'Lives que entram no chat', R.count), R.picks, R.noLives),
     h('hr', { class: 'chat-hr' }),
-    h('div', { class: 'chat-sec' }, h('div', { class: 'chat-sec-t' }, 'Tema', R.themeName), R.gallery),
+    h('div', { class: 'chat-sec' }, h('div', { class: 'chat-sec-t' }, 'Tema', R.themeName),
+      h('div', { class: 'chat-tema-grid' }, R.gallery, R.previa)),
     h('hr', { class: 'chat-hr' }),
     h('div', { class: 'chat-sec' },
       h('div', { class: 'chat-sec-t', text: 'Aparência e filtros' }),
       h('div', { class: 'chat-opts' },
+        h('div', { class: 'chat-f' }, h('label', { for: 'chatFonte', text: 'Fonte' }), fonte.el),
+        switchRow('Mostrar a hora', 'em cada mensagem', R.hora),
+        h('div', { class: 'chat-f w2' }, h('div', { class: 'chat-togg' }, h('span', null, 'Usar cores próprias', h('small', { text: 'cor de destaque e cor do texto; desligado, as do tema' })), R.proprias), R.coresBox),
         h('div', { class: 'chat-f' }, h('label', { for: 'chatFs' }, 'Tamanho do texto ', R.fsOut), R.fs),
         h('div', { class: 'chat-f' }, h('label', { for: 'chatLife', text: 'Sumir depois de' }), life.el),
         field('Ícone da plataforma', R.logo.root),
@@ -301,7 +395,7 @@ export function initChat() {
     h('hr', { class: 'chat-hr' }),
     h('div', { class: 'chat-foot' }, R.linkHost, R.saved, R.save),
     R.err,
-    h('span', { class: 'hint' }, 'No OBS: fonte Navegador, 400 × 800. Para outro tema só numa cena, acrescente ', h('code', { text: '&tema=pixel' }), ' no fim do endereço.'));
+    h('span', { class: 'hint' }, 'No OBS: fonte Navegador, 400 × 800. Ao salvar, o overlay muda sozinho; o link continua o mesmo.'));
   paint();
   return R.root;
 }
@@ -333,6 +427,7 @@ async function saveChat() {
   const body = {
     theme: cur.theme, font_size: cur.font_size, logo_style: cur.logo_style, name_color: cur.name_color, lifetime_s: cur.lifetime_s,
     show_roles: cur.show_roles, hide_commands: cur.hide_commands, ignored_users: cur.ignored_users, max_rate: cur.max_rate,
+    font: cur.font, color: cur.color, text_color: cur.text_color, show_time: cur.show_time,
   };
   saving = true;
   R.save.disabled = true;
@@ -342,6 +437,7 @@ async function saveChat() {
   R.save.disabled = false;
   if (!resp || loadedFor !== setId) return;
   dirty = false;
+  chatMudou(setId); // a miniatura do chat na aba Links mostra o tema novo
   loaded = fromServer(resp.data);
   cur = fromServer(resp.data);
   paint();

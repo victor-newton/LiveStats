@@ -9,7 +9,8 @@ Estatísticas de lives do **YouTube**, da **Twitch** e do **Kick** reunidas em c
 - **Conjuntos de lives:** agrupe lives de qualquer plataforma, some os espectadores e acompanhe os likes contra uma meta.
 - **Sem chave de API:** as lives são lidas das páginas públicas, a cada 5 a 15 segundos.
 - **JSON e overlays:** endereços prontos de likes, meta e espectadores, com a cor e a fonte que você escolher.
-- **Chat unificado:** o chat das lives do YouTube, da Twitch e do Kick num overlay só, com 11 temas. Nenhuma mensagem é guardada.
+- **Visual dos overlays:** o botão Visual ao lado de cada link escolhe o modelo (placa, linha, cápsula, anel, placar, por plataforma e outros), a fonte e as cores; ao salvar, o overlay muda sozinho no OBS.
+- **Chat unificado:** o chat das lives do YouTube, da Twitch e do Kick num overlay só, com 16 temas. Nenhuma mensagem é guardada.
 - **Contador de inscritos:** o número de inscritos do seu canal do YouTube, em JSON e num overlay animado.
 - **Meta de likes na mão:** um lápis ao lado dos likes troca a meta em dois toques, com atalhos (+5 mil, dobrar, próxima redonda) e Desfazer.
 - **Link da coordenação:** um link que você envia a quem coordena a transmissão: sem conta, a pessoa vê a prévia do overlay ao vivo e muda só a meta (e, se você liberar, cores e fonte) do seu conjunto.
@@ -38,6 +39,14 @@ Os prints usam dados de exemplo (canais e nomes fictícios).
 ![Overlay de likes](docs/imagens/overlay-likes.png)
 ![Overlay de espectadores com ícone](docs/imagens/overlay-views-icone.png)
 ![Overlay do contador](docs/imagens/overlay-contador.png)
+
+**Modelos escolhidos pelo link**
+
+![Likes no modelo Placa](docs/imagens/modelo-likes-placa.png)
+![Espectadores por plataforma](docs/imagens/modelo-views-plataformas.png)
+![Contador no modelo Marco](docs/imagens/modelo-contador-marco.png)
+
+![Editor de visual no painel](docs/imagens/visual-overlays.png)
 
 ![Os temas do chat](docs/imagens/chat-temas.png)
 

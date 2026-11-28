@@ -25,12 +25,19 @@ DEFAULTS: dict[str, Any] = {
     "hide_commands": True,
     "ignored_users": list(DEFAULT_IGNORED),
     "max_rate": 8,
+    "font": "",  # D72: '' = a fonte do tema
+    "color": "",  # D72: '' = a cor do tema
+    "text_color": "",
+    "show_time": False,
 }
-_BOOL_FIELDS = ("enabled", "show_roles", "hide_commands")
-APPEARANCE_FIELDS = ("enabled", "theme", "font_size", "logo_style", "name_color", "lifetime_s", "show_roles")
+_BOOL_FIELDS = ("enabled", "show_roles", "hide_commands", "show_time")
+APPEARANCE_FIELDS = (
+    "enabled", "theme", "font_size", "logo_style", "name_color", "lifetime_s", "show_roles",
+    "font", "color", "text_color", "show_time",
+)
 _COLUMNS = (
     "enabled", "theme", "font_size", "logo_style", "name_color", "lifetime_s", "show_roles", "hide_commands",
-    "ignored_users", "max_rate", "updated_at",
+    "ignored_users", "max_rate", "updated_at", "font", "color", "text_color", "show_time",
 )
 
 

@@ -4,12 +4,11 @@
 
 import { byId, inputById, buttonById, showMessage, clearMessage } from './dom.js';
 import { h } from './h.js';
-import { fontDropdown, setFontValue } from './fonts.js';
 import { write, readGoal, requestRefresh } from './net.js';
 import {
-  colorField, overlayPreview, armedButton, platBadge, toast,
+  colorField, armedButton, platBadge, toast,
 } from './ui.js';
-import { setTotals, state, hasFeature } from './store.js';
+import { state, hasFeature } from './store.js';
 import { PLATFORM_CLASS, PLATFORM_NAME, safeColor } from './util.js';
 
 /** @typedef {import('./store.js').Route} Route */
@@ -20,29 +19,8 @@ let go = () => {};
 let editing = null;
 /** @type {ReturnType<typeof colorField>} */
 let barField;
-/** @type {ReturnType<typeof colorField>} */
-let textField;
-/** @type {ReturnType<typeof overlayPreview>} */
-let preview;
-/** @type {{likes: number | null, viewers: number | null}} */
-let sample = { likes: null, viewers: null };
-
-/** @returns {HTMLButtonElement} */
-const fontSel = () => /** @type {HTMLButtonElement} */ (byId('stFont'));
 /** @returns {HTMLDialogElement} */
 const dlg = (/** @type {string} */ id) => /** @type {HTMLDialogElement} */ (byId(id));
-
-function refreshPreview() {
-  const parsed = readGoal(inputById('stGoal').value);
-  preview.update({
-    likes: sample.likes,
-    goal: typeof parsed === 'string' ? null : parsed.goal,
-    viewers: sample.viewers,
-    bar: barField.get() || barField.last(),
-    text: textField.get() || textField.last(),
-    font: fontSel().value,
-  });
-}
 
 /** @param {(route: Route) => void} navigate */
 export function initDialogs(navigate) {
@@ -51,14 +29,9 @@ export function initDialogs(navigate) {
     for (const b of d.querySelectorAll('[data-close]')) b.addEventListener('click', () => /** @type {HTMLDialogElement} */ (d).close());
   }
   // --- conjunto
-  barField = colorField('Cor da barra', '#FF4141', refreshPreview);
-  textField = colorField('Cor do texto', '#FFFFFF', refreshPreview);
-  byId('setColors').append(barField.root, textField.root);
-  preview = overlayPreview();
-  byId('setPreview').appendChild(preview.root);
-  fontDropdown('stFont', fontSel());
-  fontSel().addEventListener('change', refreshPreview);
-  inputById('stGoal').addEventListener('input', refreshPreview);
+  // D72: fonte, cor do texto e modelo dos overlays ficam no botão Visual (aba Links); aqui só a cor do conjunto
+  barField = colorField('Cor do conjunto (barra e gráficos)', '#FF4141');
+  byId('setColors').append(barField.root);
   byId('stChat').addEventListener('click', () => {
     const sw = byId('stChat');
     sw.setAttribute('aria-checked', String(sw.getAttribute('aria-checked') !== 'true'));
@@ -73,14 +46,12 @@ export function initDialogs(navigate) {
 /** Abre o pop-up de conjunto no modo "novo". */
 export function openNewSet() {
   editing = null;
-  fillSetForm({ name: '', goal: null, color: '#FF4141', text_color: '#FFFFFF', font: 'Roboto' });
-  sample = { likes: 1070, viewers: 59992 };
+  fillSetForm({ name: '', goal: null, color: '#FF4141' });
   byId('dlgSetT').textContent = 'Novo conjunto';
   byId('setDelete').hidden = true;
   byId('setSave').textContent = 'Criar conjunto';
   byId('setChatBox').hidden = true; // a chave do chat é de um conjunto que já existe
   clearMessage(byId('setErr'));
-  refreshPreview();
   dlg('dlgSet').showModal();
   inputById('stName').focus();
 }
@@ -89,15 +60,12 @@ export function openNewSet() {
 export function openConfigSet(set) {
   editing = set;
   fillSetForm(set);
-  const t = setTotals(set);
-  sample = { likes: t.likes, viewers: t.viewers };
   byId('dlgSetT').textContent = 'Configurar conjunto';
   byId('setDelete').hidden = false;
   byId('setSave').textContent = 'Salvar';
   byId('setChatBox').hidden = !hasFeature('chat'); // D63
   byId('stChat').setAttribute('aria-checked', String(!!(set.chat && set.chat.enabled)));
   clearMessage(byId('setErr'));
-  refreshPreview();
   dlg('dlgSet').showModal();
 }
 
@@ -106,8 +74,6 @@ function fillSetForm(set) {
   inputById('stName').value = set.name || '';
   inputById('stGoal').value = typeof set.goal === 'number' ? String(set.goal) : '';
   barField.set(safeColor(set.color, '#FF4141'));
-  textField.set(safeColor(set.text_color, '#FFFFFF'));
-  setFontValue(fontSel(), set.font);
 }
 
 async function saveSet() {
@@ -116,11 +82,10 @@ async function saveSet() {
   const name = inputById('stName').value.trim();
   const parsed = readGoal(inputById('stGoal').value);
   const bar = barField.get();
-  const txt = textField.get();
   if (!name) { showMessage(err, 'Dê um nome ao conjunto.'); return; }
   if (typeof parsed === 'string') { showMessage(err, parsed); return; }
-  if (!bar || !txt) { showMessage(err, 'Cor inválida: use o formato #RRGGBB.'); return; }
-  const body = { name, goal: parsed.goal, color: bar, font: fontSel().value, text_color: txt };
+  if (!bar) { showMessage(err, 'Cor inválida: use o formato #RRGGBB.'); return; }
+  const body = { name, goal: parsed.goal, color: bar };
   const btn = buttonById('setSave');
   btn.disabled = true;
   const resp = editing

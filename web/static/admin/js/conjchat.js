@@ -19,7 +19,7 @@ export function initChatTela() {
   ligar.addEventListener('click', () => { const s = setById(state.route.setId); if (s) openConfigSet(s); });
   R.off = h('div', { class: 'card chat-off', id: 'chatOff', hidden: true },
     h('h2', { text: 'O chat está desligado neste conjunto' }),
-    h('p', { class: 'hint', text: 'Ligado, ele junta o chat das lives do conjunto num overlay só, com 11 temas. Desligado, nada do chat roda para este conjunto.' }),
+    h('p', { class: 'hint', text: 'Ligado, ele junta o chat das lives do conjunto num overlay só, com 16 temas. Desligado, nada do chat roda para este conjunto.' }),
     h('div', { class: 'actions' }, ligar));
   const cfg = h('button', { type: 'button', class: 'btn', id: 'btnChatConfig', text: 'Configurar conjunto' });
   cfg.addEventListener('click', () => { const s = setById(state.route.setId); if (s) openConfigSet(s); });

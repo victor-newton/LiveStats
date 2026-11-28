@@ -58,6 +58,9 @@ def _live_public(row: sqlite3.Row) -> dict[str, Any]:
         "color": row["color"],
         "font": row["font"],
         "text_color": row["text_color"],
+        "model_likes": row["model_likes"],  # D72
+        "model_views": row["model_views"],
+        "goal_name": row["goal_name"],
         "updated_at": row["updated_at"],
     }
 
@@ -65,7 +68,7 @@ def _live_public(row: sqlite3.Row) -> dict[str, Any]:
 # LEFT JOIN: a live existe antes da primeira leitura do worker (status/viewers/likes nulos).
 _LIVE_SELECT = (
     "SELECT l.id, l.set_id, l.platform, l.label, l.goal, l.color, l.font, l.text_color, "
-    "COALESCE(s.title, '') AS title, s.status, s.viewers, s.likes, s.updated_at "
+    "l.model_likes, l.model_views, l.goal_name, COALESCE(s.title, '') AS title, s.status, s.viewers, s.likes, s.updated_at "
     "FROM lives l LEFT JOIN live_stats s ON s.live_id = l.id"
 )
 
@@ -80,7 +83,7 @@ def _subscribers_object_or_error(state: AppState, counter_id: int = MASTER_COUNT
     with db.connection(db.open_shared, state.settings.db_path) as conn:
         # D63: dono sem o recurso 'contador' (has_counter = 0) = "nao disponivel" (o mestre sempre tem)
         counter = conn.execute(
-            "SELECT c.id, c.font, c.text_color FROM counters c JOIN users u ON u.id = c.owner_id"
+            "SELECT c.id, c.font, c.text_color, c.model, c.color FROM counters c JOIN users u ON u.id = c.owner_id"
             " WHERE c.id = ? AND (u.role = 'master' OR u.has_counter = 1)",
             (counter_id,),
         ).fetchone()
@@ -129,7 +132,7 @@ def _set_body(state: AppState, set_id: int) -> bytes:
         raise HTTPException(status_code=404, detail=SET_NOT_FOUND)
     with db.connection(db.open_shared, state.settings.db_path) as conn:
         parent = conn.execute(
-            "SELECT id, name, goal, color, font, text_color FROM sets WHERE id = ?", (set_id,)
+            "SELECT id, name, goal, color, font, text_color, model_likes, model_views, goal_name FROM sets WHERE id = ?", (set_id,)
         ).fetchone()
         if parent is None:
             raise HTTPException(status_code=404, detail=SET_NOT_FOUND)
@@ -148,6 +151,9 @@ def _set_body(state: AppState, set_id: int) -> bytes:
         "color": parent["color"],
         "font": parent["font"],
         "text_color": parent["text_color"],
+        "model_likes": parent["model_likes"],  # D72
+        "model_views": parent["model_views"],
+        "goal_name": parent["goal_name"],
         "updated_at": max(stamps) if stamps else None,
         "lives": [
             {
@@ -186,12 +192,12 @@ def public_chat(set_id: int, state: AppState = Depends(get_state)) -> Response:
 
 def _subscribers_extended(state: AppState, counter_id: int) -> Response:
     obj, counter = _subscribers_object_or_error(state, counter_id)
-    return _json(dumps({**obj, "font": counter["font"], "text_color": counter["text_color"]}))
+    return _json(dumps({**obj, "font": counter["font"], "text_color": counter["text_color"], "model": counter["model"], "color": counter["color"]}))
 
 
 @router.get("/api/public/subscribers")
 def public_subscribers(state: AppState = Depends(get_state)) -> Response:
-    """Formato estendido: o de ``/inscritos.json`` acrescido de ``font`` e ``text_color`` do contador (D35). Contador 1 (mestre)."""
+    """Formato estendido: o de ``/inscritos.json`` acrescido de ``font``, ``text_color`` (D35), ``model`` e ``color`` (D72) do contador. Contador 1 (mestre)."""
     return _subscribers_extended(state, MASTER_COUNTER_ID)
 
 

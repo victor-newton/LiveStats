@@ -83,6 +83,22 @@ def _check_url(value: str) -> str:
     return text
 
 
+def _check_goal_name(value: str) -> str:
+    text = _check_text(value)
+    if len(text) > 40:
+        raise ValueError("Use no maximo 40 caracteres")
+    return text
+
+
+# D72: modelos guardados de cada overlay (listas iguais as dos CHECKs de db/schema.sql)
+MODELS_LIKES = ("padrao", "placa", "linha", "divisor", "capsula", "anel", "vidro", "placar")
+MODELS_VIEWS = ("padrao", "placa", "aba", "plataformas", "linha", "divisor", "capsula", "vidro", "placar")
+MODELS_SUBS = ("padrao", "placa", "marco", "anel", "linha", "divisor", "capsula", "vidro")
+ModelLikes = Literal[MODELS_LIKES]  # type: ignore[valid-type]
+ModelViews = Literal[MODELS_VIEWS]  # type: ignore[valid-type]
+ModelSubs = Literal[MODELS_SUBS]  # type: ignore[valid-type]
+GoalName = Annotated[StrictStr, Field(max_length=200), AfterValidator(_check_goal_name)]
+
 Name = Annotated[StrictStr, Field(max_length=200), AfterValidator(_check_name)]
 Label = Annotated[StrictStr, Field(max_length=200), AfterValidator(_check_label)]
 LiveUrl = Annotated[StrictStr, Field(max_length=2048), AfterValidator(_check_url)]
@@ -94,12 +110,15 @@ class _Partial(BaseModel):
     (default None nao e validado; um null explicito em outro campo e 422.)
     """
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", protected_namespaces=())  # D72: campos model_likes/model_views
 
     goal: Goal = None
     color: Color = None  # type: ignore[assignment]
     font: Font = None  # type: ignore[assignment]
     text_color: TextColor = None  # type: ignore[assignment]
+    model_likes: ModelLikes = None  # type: ignore[assignment]  # D72
+    model_views: ModelViews = None  # type: ignore[assignment]  # D72
+    goal_name: GoalName = None  # type: ignore[assignment]  # D72: '' limpa
 
 
 class SetCreate(_Partial):
@@ -169,6 +188,8 @@ class CounterWrite(BaseModel):
 
     font: Font = None  # type: ignore[assignment]
     text_color: TextColor = None  # type: ignore[assignment]
+    model: ModelSubs = None  # type: ignore[assignment]  # D72
+    color: Color = None  # type: ignore[assignment]  # D72: cor de destaque
     channel_id: Annotated[StrictStr, Field(max_length=2048)] | None = None
 
     @field_validator("channel_id", mode="after")
@@ -186,7 +207,12 @@ class CounterWrite(BaseModel):
 
 
 # ---------------------------------------------------------------------------- v5: chat unificado (D57)
-CHAT_THEMES = ("cartoon", "adesivo", "pixel", "postit", "chiclete", "classico", "balao", "vidro", "minimal", "terminal", "rodape")
+CHAT_THEMES = (
+    "cartoon", "adesivo", "pixel", "postit", "chiclete", "classico", "balao", "vidro", "minimal", "terminal", "rodape",
+    "coluna", "placas", "linha", "divisor", "capsula",  # D72
+)
+ChatFont = Annotated[StrictStr, Field(max_length=40), AfterValidator(lambda v: v if v == "" else _check_font(v))]
+ChatColor = Annotated[StrictStr, Field(max_length=7), AfterValidator(lambda v: v if v == "" else _check_color(v))]
 IGNORED_USERS_MAX = 500
 _IGNORED_NAME = re.compile(r"[a-z0-9_.-]{1,40}")
 _SEPARATORS = re.compile(r"[,\s]+")
@@ -231,6 +257,11 @@ class ChatWrite(BaseModel):
     hide_commands: StrictBool = None  # type: ignore[assignment]
     ignored_users: Annotated[StrictStr | list[StrictStr], Field(max_length=2000)] = None  # type: ignore[assignment]
     max_rate: Annotated[StrictInt, Field(ge=1, le=50)] = None  # type: ignore[assignment]
+    # D72: '' = a fonte / a cor do tema
+    font: ChatFont = None  # type: ignore[assignment]
+    color: ChatColor = None  # type: ignore[assignment]
+    text_color: ChatColor = None  # type: ignore[assignment]
+    show_time: StrictBool = None  # type: ignore[assignment]
 
     @field_validator("ignored_users", mode="after")
     @classmethod

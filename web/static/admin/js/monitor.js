@@ -12,6 +12,12 @@ import { platBadge, syncAvatar } from './ui.js';
 import { write, sessionLost, isPasswordRequired, passwordRequired } from './net.js';
 import { state, setById, hasFeature, inLocalOrder } from './store.js';
 import { equilibrar } from './grade.js';
+
+/** D67: grade equilibrada (nenhum item sozinho na última linha). @param {HTMLElement} el @param {number} minItem px @returns {HTMLElement} */
+function equilibrado(el, minItem) {
+  equilibrar(el, { minItem });
+  return el;
+}
 import { abrirTv } from './monitor-tv.js';
 import { arrastavel, sincronizar } from './arrastar.js';
 import { opcoesOrdem } from './ordem.js';
@@ -165,7 +171,7 @@ export function initMonitor() {
       h('b', { text: 'O que este monitor mede' }),
       h('p', { text: 'A estabilidade do que o espectador recebe da plataforma, e não a saída do streamer. Os números vêm da cópia que o YouTube, a Twitch ou o Kick distribuem (em até 1080p), então o bitrate e a resolução podem ser menores que os do OBS ou do vMix. Use para ver quedas, oscilação e atraso. Para conferir o envio, olhe o próprio programa de transmissão.' })),
     R.alert,
-    h('div', { class: 'mon-tiles' }, R.t1.root, R.t2.root, R.t3.root),
+    equilibrado(h('div', { class: 'mon-tiles' }, R.t1.root, R.t2.root, R.t3.root), 200),
     R.state, R.grid,
     h('div', { class: 'mon-two' }, R.cmp, R.ev),
     R.lim.root);
@@ -207,7 +213,7 @@ function buildLimits() {
   const section = (/** @type {string} */ title, /** @type {string} */ sub, /** @type {any} */ b, /** @type {HTMLElement[]} */ fields, /** @type {HTMLElement} */ err) =>
     h('div', { class: 'mon-lim-sec' },
       h('div', { class: 'mon-lim-head' }, h('b', { text: title }), h('small', { text: sub })),
-      b.bar, b.axis, h('div', { class: 'mon-lim-grid' }, ...fields), err);
+      b.bar, b.axis, equilibrado(h('div', { class: 'mon-lim-grid' }, ...fields), 220), err);
   const msg = h('p', { class: 'msg', id: 'monLimMsg', role: 'status', hidden: true });
   const save = /** @type {HTMLButtonElement} */ (h('button', { type: 'button', class: 'btn btn-primary', id: 'monLimSave', text: 'Salvar limiares' }));
   const reset = h('button', { type: 'button', class: 'btn', id: 'monLimReset', text: 'Usar os padrões' });
@@ -226,7 +232,7 @@ function buildLimits() {
     section('Latência', 'atraso até o público, em segundos', bLat, [field('latency_s'), field('latency_bad_s')], errLat),
     h('div', { class: 'mon-lim-sec' },
       h('div', { class: 'mon-lim-head' }, h('b', { text: 'Sem sinal e confirmação' }), h('small', { text: 'valem para os dois níveis' })),
-      h('div', { class: 'mon-lim-grid' }, field('no_signal_s'), field('confirm_s'))),
+      equilibrado(h('div', { class: 'mon-lim-grid' }, field('no_signal_s'), field('confirm_s')), 220)),
     h('div', { class: 'mon-lim-actions' }, save, reset), msg);
   return { root, inputs, msg, save, note, bBit, bLat, errBit, errLat, saving: false };
 }

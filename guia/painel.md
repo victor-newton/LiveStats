@@ -72,6 +72,31 @@ Ao lado ficam as **configurações**: nome no painel, meta de likes, **cor da li
 
 Os links usam o endereço informado em `--public-base-url`. Sem ele, o painel mostra o endereço pelo qual você abriu a página.
 
+## Visual dos overlays
+
+![Editor de visual](../docs/imagens/visual-overlays.png)
+
+Todo overlay tem, ao lado do **Copiar**, o botão **Visual**: na aba **Links** do conjunto, na seta de cada live e na aba **Contador**. Ele abre o mesmo editor em todos os lugares:
+
+- a **prévia** com os números de agora;
+- o **modelo** (miniatura de cada um);
+- a **fonte**, a **cor de destaque** e a **cor do texto**, que valem para todos os modelos, inclusive o Padrão;
+- nos likes, o **nome da meta**.
+
+**Salvar** grava e o overlay muda sozinho no OBS: o link continua o mesmo. **Voltar ao padrão** volta ao modelo Padrão. A fonte e as cores são da live (ou do conjunto, ou do contador) e valem para os dois overlays dela; o modelo é de cada overlay.
+
+| Overlay | Modelos |
+|---|---|
+| Likes e meta | Padrão, Placa, Linha, Divisor, Cápsula, Anel, Vidro, Placar |
+| Espectadores | Padrão, Placa, Aba, Por plataforma, Linha, Divisor, Cápsula, Vidro, Placar |
+| Contador | Padrão, Placa, Marco, Anel, Linha, Divisor, Cápsula, Vidro |
+
+O chat tem o visual só na aba **Chat** (16 temas, fonte, cores e hora). Para um visual diferente só numa cena, o link aceita `&modelo=`, `&fonte=`, `&cor=`, `&texto=` e `&nome=` (no chat, `&tema=` e `&horario=1`); o que vem no link tem prioridade. Detalhes em [Endereços públicos](enderecos-publicos.md).
+
+### Dados para artes próprias
+
+Embaixo dos overlays, cada JSON (do conjunto, da live, de inscritos) mostra os campos principais com os valores de agora, o endereço com **Copiar** e **Ver exemplo**, que abre o JSON formatado.
+
 ## Chat do conjunto
 
 No YouTube, a live pode ser cadastrada pelo link do canal (`@canal` ou `/channel/UC...`): o chat acompanha a live que estiver ativa e troca sozinho quando começar outra.
@@ -91,7 +116,7 @@ O chat só é lido enquanto a live está **ao vivo** e o overlay está aberto em
 
 ![Temas do chat](../docs/imagens/chat-temas.png)
 
-Temas: **Cartoon**, **Adesivo**, **Pixel**, **Post-it**, **Chiclete**, **Clássico**, **Balão**, **Vidro**, **Minimal**, **Terminal** e **Rodapé** (letreiro horizontal). Para usar outro tema só numa cena, acrescente `&tema=` ao endereço (por exemplo `&tema=pixel`).
+Temas: **Cartoon**, **Adesivo**, **Pixel**, **Post-it**, **Chiclete**, **Clássico**, **Balão**, **Vidro**, **Minimal**, **Terminal**, **Rodapé** (letreiro horizontal), **Coluna**, **Placas**, **Linha**, **Divisor** e **Cápsula**, com a prévia ao lado da grade. Em **Aparência** ficam a fonte, as cores próprias (desligado, valem as do tema) e a hora de cada mensagem. Ao salvar, o overlay muda sozinho. Para usar outro tema só numa cena, acrescente `&tema=` ao endereço (por exemplo `&tema=pixel`).
 
 ## Contador de inscritos
 

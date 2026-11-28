@@ -2,6 +2,24 @@
 
 Todas as mudanças relevantes do LiveStats ficam neste arquivo. O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o projeto usa [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
+## [3.4.0] - 2026-11-28
+
+### Adicionado
+
+- **Visual dos overlays**: ao lado do **Copiar** de cada overlay (aba **Links** do conjunto, seta de cada live e aba **Contador**) há o botão **Visual**. Ele abre um editor só, igual em todo lugar, com prévia, o modelo, a fonte, a cor de destaque, a cor do texto e, nos likes, o nome da meta. **Salvar** muda o overlay no OBS sozinho; o link continua o mesmo.
+  - Likes e meta: Placa, Linha, Divisor, Cápsula, Anel, Vidro e Placar.
+  - Espectadores: Placa, Aba, Por plataforma, Linha, Divisor, Cápsula, Vidro e Placar.
+  - Contador de inscritos: Placa, Marco (barra até o próximo marco), Anel, Linha, Divisor, Cápsula e Vidro.
+- **Chat com 16 temas**: Coluna, Placas, Linha, Divisor e Cápsula se juntam aos 11 de antes, com a prévia ao lado da grade. A aba **Chat** ganhou fonte, cores próprias (que valem em todos os temas) e a hora de cada mensagem.
+- **Dados para artes próprias**: cada JSON mostra os campos principais com os valores de agora e um exemplo formatado.
+- O link também aceita o visual (`&modelo=`, `&fonte=`, `&cor=`, `&texto=`, `&nome=`; no chat `&tema=` e `&horario=1`) para uma cena diferente; ele tem prioridade sobre o que está salvo.
+- Mais fontes: Manrope, Inter, Barlow, Barlow Condensed, Fredoka, Baloo 2, Nunito, Patrick Hand, Press Start 2P, VT323, JetBrains Mono, Bangers e Caveat.
+
+### Alterado
+
+- A fonte e a cor do texto saíram de **Configurar conjunto**, da configuração de cada live e do cartão de aparência do Contador: ficam só no botão **Visual**.
+- Os JSON públicos de live e conjunto trazem `model_likes`, `model_views` e `goal_name`; o JSON com aparência do contador traz `model` e `color`.
+
 ## [3.3.0] - 2026-11-28
 
 ### Adicionado

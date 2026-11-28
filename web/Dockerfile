@@ -17,7 +17,7 @@ COPY web/static/admin /assets/admin-assets
 # que importam, por ultimo o HTML. Referencia sem versao quebra o BUILD.
 RUN set -eu; cd /assets/overlay; \
     v() { sha256sum "$1" | cut -c1-12; }; \
-    for f in aparencia.js carousel.js; do h=$(v "$f"); sed -i "s#from '\./$f'#from './$f?v=$h'#g" ./*.js; done; \
+    for f in aparencia.js carousel.js modelos.js; do h=$(v "$f"); sed -i "s#from '\./$f'#from './$f?v=$h'#g" ./*.js; done; \
     for f in ./*.js ./*.css; do f=${f#./}; h=$(v "$f"); sed -i "s#\"/overlay/$f\"#\"/overlay/$f?v=$h\"#g" ./*.html; done; \
     if grep -n "from '\./[^'?]*'" ./*.js; then echo "import sem ?v= no overlay" >&2; exit 1; fi; \
     if grep -nE '"/overlay/[^"?]+\.(js|css)"' ./*.html; then echo "referencia sem ?v= no overlay" >&2; exit 1; fi
@@ -28,6 +28,13 @@ RUN set -eu; cd /assets/coord; \
     v() { sha256sum "/assets/overlay/$1" | cut -c1-12; }; \
     for f in aparencia.js carousel.js; do h=$(v "$f"); sed -i "s#from '/overlay/$f'#from '/overlay/$f?v=$h'#g" ./*.js; done; \
     if grep -n "from '/overlay/[^'?]*'" ./*.js; then echo "import sem ?v= na coordenacao" >&2; exit 1; fi
+# D71: a galeria de modelos do painel desenha as miniaturas com o modelos.js/.css DO overlay (mesmo desenho do OBS),
+# carregados SÓ quando a galeria aparece (import() e <link> criados pelo modelosgal.js; nunca na abertura do painel).
+RUN set -eu; cd /assets/admin-assets; \
+    v() { sha256sum "/assets/overlay/$1" | cut -c1-12; }; \
+    for f in modelos.js modelos.css; do h=$(v "$f"); sed -i "s#'/overlay/$f'#'/overlay/$f?v=$h'#g" ./js/*.js; done; \
+    if grep -nE "'/overlay/[^'?]+\.(js|css)'" ./js/*.js; then echo "arquivo do overlay sem ?v= no painel" >&2; exit 1; fi; \
+    if grep -n '/overlay/' ./index.html; then echo "o painel nao pode carregar /overlay/ na abertura" >&2; exit 1; fi
 # Somente leitura para todos, nada executavel, nada gravavel.
 RUN find /assets -type d -exec chmod 0755 {} + \
  && find /assets -type f -exec chmod 0644 {} +

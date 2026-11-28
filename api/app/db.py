@@ -161,7 +161,25 @@ _COOKIE_SETS_ADDED_COLUMNS = (  # versao 4 (D37)
     ("source", "TEXT NOT NULL DEFAULT 'admin' CHECK (source IN ('admin', 'worker'))"),
     ("renewed_from", "INTEGER CHECK (renewed_from IS NULL OR renewed_from >= 1)"),
 )
-SCHEMA_VERSION = "18"
+SCHEMA_VERSION = "19"
+_MODEL_LIKES_DDL = "TEXT NOT NULL DEFAULT 'padrao' CHECK (model_likes IN ('padrao', 'placa', 'linha', 'divisor', 'capsula', 'anel', 'vidro', 'placar'))"
+_MODEL_VIEWS_DDL = (
+    "TEXT NOT NULL DEFAULT 'padrao' CHECK (model_views IN "
+    "('padrao', 'placa', 'aba', 'plataformas', 'linha', 'divisor', 'capsula', 'vidro', 'placar'))"
+)
+_VISUAL_ADDED_COLUMNS = (  # v19 (D72): sets e lives
+    ("model_likes", _MODEL_LIKES_DDL),
+    ("model_views", _MODEL_VIEWS_DDL),
+    ("goal_name", "TEXT NOT NULL DEFAULT '' CHECK (length(goal_name) <= 40)"),
+)
+_VISUAL_COUNTER_COLUMNS = (  # v19 (D72): counters
+    ("model", "TEXT NOT NULL DEFAULT 'padrao' CHECK (model IN ('padrao', 'placa', 'marco', 'anel', 'linha', 'divisor', 'capsula', 'vidro'))"),
+    (
+        "color",
+        "TEXT NOT NULL DEFAULT '#FF0033' "
+        "CHECK (length(color) = 7 AND color GLOB '#[0-9A-F][0-9A-F][0-9A-F][0-9A-F][0-9A-F][0-9A-F]')",
+    ),
+)
 
 
 
@@ -470,6 +488,34 @@ def compact_ui_pos(conn: sqlite3.Connection, set_id: int) -> None:
     )
 
 
+def _migrate_visual(conn: sqlite3.Connection, schema_sql: str) -> None:
+    """v18 -> v19 (D72): o visual de cada overlay fica guardado. Idempotente (so mexe no que falta).
+
+    ``sets``/``lives`` ganham ``model_likes``, ``model_views`` e ``goal_name``; ``counters`` ganha ``model`` e ``color``;
+    ``set_chat`` e reconstruida (o CHECK de ``theme`` passa a ter 16 temas) copiando todas as linhas, e ganha ``font``,
+    ``color``, ``text_color`` e ``show_time``. As definicoes repetem as de db/schema.sql.
+    """
+    for table in ("sets", "lives"):
+        cols = _columns(conn, table)
+        if not cols:
+            continue
+        for name, definition in _VISUAL_ADDED_COLUMNS:
+            if name not in cols:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {definition}")  # noqa: S608 (constantes)
+    cols = _columns(conn, "counters")
+    for name, definition in _VISUAL_COUNTER_COLUMNS:
+        if cols and name not in cols:
+            conn.execute(f"ALTER TABLE counters ADD COLUMN {name} {definition}")  # noqa: S608 (constantes)
+    if _table_sql(conn, "set_chat") is not None and "'coluna'" not in (_table_sql(conn, "set_chat") or ""):
+        current = _columns(conn, "set_chat")
+        wanted = (
+            "set_id, enabled, theme, font_size, logo_style, name_color, lifetime_s, show_roles, hide_commands, "
+            "ignored_users, max_rate, updated_at"
+        )
+        copied = ", ".join(c for c in wanted.split(", ") if c in current)
+        _rebuild(conn, "set_chat", _ddl_from_schema(schema_sql, "set_chat"), copied)
+
+
 def _migrate_settings_to_counter(conn: sqlite3.Connection) -> None:
     """A aparencia do contador (``settings.subs_font/subs_text_color``) vai para ``counters(1)``; ``settings`` deixa de existir."""
     if _table_sql(conn, "settings") is None:
@@ -484,7 +530,7 @@ def _migrate_settings_to_counter(conn: sqlite3.Connection) -> None:
 
 
 def _migrate_shared(conn: sqlite3.Connection, schema_sql: str) -> None:
-    """Leva um banco compartilhado v1..v17 a v18 (v18/D68: tabela channel_avatar, vinda do esquema; v17/D67: lives.ui_pos, ordem so do painel; v16/D66: Telegram por conjunto, migrado antes do esquema em ``_pre_migrate_telegram``; v15/D65: monitor_live.renovada_em; v14/D64: limites de Atencao/Ruim e avisos por nivel; v12/D62: so tabelas novas, vindas do esquema; v13/D63: colunas de funcionalidades em users) (idempotente; nada se perde). Roda so no banco compartilhado.
+    """Leva um banco compartilhado v1..v18 a v19 (v19/D72: visual guardado dos overlays, ver ``_migrate_visual``; v18/D68: tabela channel_avatar, vinda do esquema; v17/D67: lives.ui_pos, ordem so do painel; v16/D66: Telegram por conjunto, migrado antes do esquema em ``_pre_migrate_telegram``; v15/D65: monitor_live.renovada_em; v14/D64: limites de Atencao/Ruim e avisos por nivel; v12/D62: so tabelas novas, vindas do esquema; v13/D63: colunas de funcionalidades em users) (idempotente; nada se perde). Roda so no banco compartilhado.
 
     As tabelas novas (sets, lives, channel_info; v6: historico, saude e eventos; v8: users, counters, counter_status, audit_log) ja foram
     criadas por ``CREATE TABLE IF NOT EXISTS`` no esquema. O ``live_stats`` de formato anterior (coluna ``slot``) bloqueou o
@@ -524,6 +570,7 @@ def _migrate_shared(conn: sqlite3.Connection, schema_sql: str) -> None:
         _migrate_limites(conn)
         _migrate_renovada(conn)
         _migrate_ui_pos(conn)
+        _migrate_visual(conn, schema_sql)
         _migrate_settings_to_counter(conn)
         version = conn.execute("SELECT value FROM schema_meta WHERE key = 'schema_version'").fetchone()
         if version is not None and version[0] != SCHEMA_VERSION:

@@ -10,13 +10,12 @@ import { byId } from './dom.js';
 import { crumbs } from './nav.js';
 import { h, icon, setStyle } from './h.js';
 import { lineChart } from './charts.js';
-import { fontDropdown, setFontValue } from './fonts.js';
 import { dropdown, setDropdownOptions } from './dropdown.js';
 import { infoTip, setInfoTip } from './infotip.js';
 import { write, readGoal, requestRefresh, sessionLost } from './net.js';
 import { liveEndpoints } from './endpoints.js';
 import {
-  colorField, overlayPreview, collapse, linkItem, statusPill, setPill, platBadge, syncAvatar, toast, toastAcao, copiarTexto,
+  colorField, collapse, linkItem, statusPill, setPill, platBadge, syncAvatar, toast, toastAcao, copiarTexto,
 } from './ui.js';
 import { abrirMenu } from './menu.js';
 import { abrirMeta } from './metaedit.js';
@@ -30,6 +29,8 @@ import {
 } from './util.js';
 import { fmtBitrate } from './monitor-util.js';
 import { openAddLive, openConfigSet } from './dialogs.js';
+import { botaoVisual, cartaoJson } from './visual.js';
+import { editarVisual } from './conjlinks.js';
 import { openExportPng } from './exportpng.js';
 import { fetchResumo, resetResumo, resumoOf, setMonitorOpener } from './monitor-resumo.js';
 import { buildSinalBox, loadSinal, resetSinal, setFoco } from './conjunto-sinal.js';
@@ -403,14 +404,45 @@ function buildLive(live, set) {
   // ---- detalhe: links + configurações
   const base = state.publicBase;
   const linksBox = h('div', { class: 'detail-box links-box' }, h('h4', { text: `Links desta live (#${id})` }));
-  for (const ep of liveEndpoints(id)) linksBox.appendChild(linkItem(ep.label, `${base}${ep.path}`, 'link-item', ep.icone === true));
+  const jsonBox = h('div', { class: 'live-json' });
+  linksBox.append(jsonBox);
+  // D72: cada overlay tem o botão Visual ao lado do Copiar (o editor grava na live; o link não muda)
+  for (const ep of liveEndpoints(id).slice(1)) {
+    const metrica = ep.path.includes('metrica=likes') ? 'likes' : 'views';
+    const item = linkItem(ep.label, `${base}${ep.path}`, 'link-item', ep.icone === true);
+    item.insertBefore(botaoVisual(ep.label, () => {
+      const st = liveStats(cur);
+      const valores = metrica === 'likes'
+        ? { valor: st && typeof st.likes === 'number' ? st.likes : 0, meta: typeof cur.goal === 'number' ? cur.goal : null }
+        : { valor: st && typeof st.viewers === 'number' ? st.viewers : 0, plataformas: [{ platform: cur.platform, viewers: st && st.viewers ? st.viewers : 0 }] };
+      editarVisual({ tipo: 'live', obj: cur, metrica, valores });
+    }), item.lastElementChild);
+    linksBox.appendChild(item);
+  }
+  let jsonKey = '';
+  /** O cartão do JSON da live, com os números de agora (refeito só quando eles mudam). @param {any} l */
+  function desenharJson(l) {
+    const st = liveStats(l);
+    const likes = st && typeof st.likes === 'number' ? st.likes : null;
+    const viewers = st && typeof st.viewers === 'number' ? st.viewers : null;
+    const status = st ? st.status : null;
+    const k = JSON.stringify([likes, viewers, status, l.goal, state.publicBase]);
+    if (k === jsonKey) return;
+    jsonKey = k;
+    const fmtN = (/** @type {number | null} */ n) => (n === null ? '—' : n.toLocaleString('pt-BR'));
+    jsonBox.replaceChildren(cartaoJson({
+      titulo: 'JSON da live',
+      descricao: 'Os números só desta live.',
+      url: `${state.publicBase}/lives/${id}.json`,
+      campos: [['likes', fmtN(likes)], ['viewers', fmtN(viewers)], ['status', status === 'ao_vivo' ? 'ao vivo' : String(status || '—')]],
+      exemplo: { id, platform: l.platform, label: l.label || '', status, viewers, likes, goal: typeof l.goal === 'number' ? l.goal : null,
+        color: l.color, font: l.font, text_color: l.text_color, model_likes: l.model_likes ?? 'padrao', model_views: l.model_views ?? 'padrao' },
+    }));
+  }
   const urlIn = /** @type {HTMLInputElement} */ (h('input', { id: `lv${id}-url`, type: 'text', inputmode: 'url', maxlength: 2048, autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' }));
   const nameIn = /** @type {HTMLInputElement} */ (h('input', { id: `lv${id}-name`, type: 'text', maxlength: 60, autocomplete: 'off' }));
   const goalIn = /** @type {HTMLInputElement} */ (h('input', { id: `lv${id}-goal`, type: 'text', inputmode: 'numeric', autocomplete: 'off', class: 'num' }));
-  const fontSel = fontDropdown(`lv${id}-font`);
-  const barField = colorField('Cor da live (barra e gráficos)', live.color, () => preview());
-  const textField = colorField('Cor do texto', live.text_color, () => preview());
-  const pv = overlayPreview();
+  const barField = colorField('Cor da live (barra e gráficos)', live.color);
   const okEl = h('span', { class: 'save-msg live-ok', role: 'status', hidden: true, text: '✓ Salvo com sucesso' });
   const errEl = h('p', { class: 'msg err live-err', role: 'alert', hidden: true });
   const field = (/** @type {string} */ label, /** @type {HTMLElement} */ input) => h('div', { class: 'field' }, h('label', { for: input.id, text: label }), input);
@@ -420,9 +452,8 @@ function buildLive(live, set) {
   const cfgBox = h('div', { class: 'detail-box cfg-box' },
     h('h4', { text: 'Configurações' }),
     h('div', { class: 'row2' }, field('Nome no painel', nameIn), field('Meta de likes', goalIn)),
-    h('div', { class: 'row2 colors' }, barField.root, textField.root),
-    field('Fonte do overlay', fontSel),
-    pv.root,
+    h('div', { class: 'row2 colors' }, barField.root),
+    h('p', { class: 'hint', text: 'A fonte, a cor do texto e o modelo de cada overlay ficam no botão Visual, ao lado do Copiar.' }),
     h('div', { class: 'detail-actions' }, delBtn, okEl, saveBtn),
     errEl);
   const detail = h('div', { class: 'live-detail' }, linksBox, cfgBox);
@@ -430,20 +461,8 @@ function buildLive(live, set) {
   const col = collapse(detail, `det-${id}`);
   col.bind(expand);
 
-  function preview() {
-    const st = liveStats(cur);
-    const g = readGoal(goalIn.value);
-    pv.update({
-      likes: st ? st.likes : null,
-      goal: typeof g === 'string' ? null : g.goal,
-      viewers: st ? st.viewers : null,
-      bar: barField.get() || barField.last(),
-      text: textField.get() || textField.last(),
-      font: fontSel.value,
-    });
-  }
-  cfgBox.addEventListener('input', () => { dirty = true; preview(); });
-  cfgBox.addEventListener('change', () => { dirty = true; preview(); });
+  cfgBox.addEventListener('input', () => { dirty = true; });
+  cfgBox.addEventListener('change', () => { dirty = true; });
   linksBox.addEventListener('input', () => { dirty = true; });
 
   const item = h('div', { class: 'live-item', 'data-live': id, role: 'listitem' }, h('div', { class: 'live-pane' }, row, col.root));
@@ -456,7 +475,7 @@ function buildLive(live, set) {
     ev.stopPropagation();
     abrirMenu(mais, [
       ...liveEndpoints(id).map((ep) => ({ texto: `Copiar ${ep.label.toLowerCase()}`, acao: () => void copiarTexto(`${state.publicBase}${ep.path}`) })),
-      { texto: 'Aparência e configurações…', nota: 'cor, fonte, meta', acao: () => { if (!col.isOpen()) toggle(); item.scrollIntoView({ behavior: reduced() ? 'auto' : 'smooth', block: 'nearest' }); } },
+      { texto: 'Links e configurações…', nota: 'visual, nome, meta, cor', acao: () => { if (!col.isOpen()) toggle(); item.scrollIntoView({ behavior: reduced() ? 'auto' : 'smooth', block: 'nearest' }); } },
       { texto: 'Abrir na plataforma ↗', acao: () => { window.open(cur.url, '_blank', 'noopener'); } },
       { texto: 'Remover live', perigo: true, acao: () => removerComDesfazer(id, liveName(cur), item) },
     ]);
@@ -468,16 +487,13 @@ function buildLive(live, set) {
     const g = readGoal(goalIn.value);
     if (typeof g === 'string') { showMessage(errEl, g); return; }
     const bar = barField.get();
-    const txt = textField.get();
-    if (!bar || !txt) { showMessage(errEl, 'Cor inválida: use o formato #RRGGBB.'); return; }
+    if (!bar) { showMessage(errEl, 'Cor inválida: use o formato #RRGGBB.'); return; }
     /** @type {HTMLButtonElement} */ (saveBtn).disabled = true;
     const resp = await write('PUT', `/api/admin/lives/${id}`, {
       url: urlIn.value,
       label: nameIn.value,
       goal: goalIn.disabled ? cur.goal : g.goal,
       color: bar,
-      font: fontSel.value,
-      text_color: txt,
     }, errEl);
     /** @type {HTMLButtonElement} */ (saveBtn).disabled = false;
     if (!resp) return;
@@ -537,10 +553,8 @@ function buildLive(live, set) {
         nameIn.value = l.label || '';
         goalIn.value = typeof l.goal === 'number' ? String(l.goal) : '';
         barField.set(color);
-        textField.set(safeColor(l.text_color, '#FFFFFF'));
-        setFontValue(fontSel, l.font);
       }
-      preview();
+      desenharJson(l);
     },
   };
 }

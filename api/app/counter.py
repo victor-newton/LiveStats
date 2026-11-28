@@ -8,7 +8,7 @@ from typing import Any
 from .clock import iso_seconds
 from .config import Settings
 
-COUNTER_COLUMNS = "id, owner_id, font, text_color, channel_override"
+COUNTER_COLUMNS = "id, owner_id, font, text_color, model, color, channel_override"
 MASTER_COUNTER_ID = 1
 MASTER_INTERVAL_S = 10  # a pagina persistente do mestre le a cada 10 s (D51)
 
@@ -80,6 +80,8 @@ def read_counter(conn: sqlite3.Connection, row: sqlite3.Row, settings: Settings)
         "owner_id": row["owner_id"],
         "font": row["font"],
         "text_color": row["text_color"],
+        "model": row["model"],  # D72
+        "color": row["color"],
         "channel_override": row["channel_override"],  # D54: ID escolhido pelo dono (None = canal detectado pelos cookies)
         "channel": (
             {"id": channel["channel_id"], "name": channel["channel_name"], "detected_at": channel["detected_at"]}

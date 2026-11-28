@@ -1,11 +1,11 @@
--- LiveStats - esquema SQLite COMPARTILHADO (versao 18)
+-- LiveStats - esquema SQLite COMPARTILHADO (versao 19)
 -- Contrato T1 (revisado no V0, correcao C1; versao 2 = D34/C10: slots ganha goal e color; versao 3 = D35/C11: tabela settings e slots ganha font e text_color; versao 4 = D37/C14: cookie_sets ganha source e renewed_from; versao 5 = D38/D40: sets/lives/channel_info no lugar de slots, live_stats por live, settings sem channel_id, worker_status com blocked/parse_error/not_found; versao 6 = D43/D44: historico, saude e eventos, e position das lives 1..n). Somente leitura para T2-T7: qualquer mudanca passa por nova versao do contrato.
 -- Arquivo: /data/livestats.db (modo WAL), no volume livestats-data, montado em api, worker-lives e worker-inscritos.
 -- Este arquivo NAO contem estado de admin: sessoes e tentativas de login ficam em outro banco
 -- (db/admin_schema.sql -> /admin-state/admin.db), em volume montado SOMENTE na api.
 -- Quem aplica este arquivo: SOMENTE o container api, na subida, de forma idempotente
 -- (CREATE ... IF NOT EXISTS / INSERT OR IGNORE). Bancos criados na versao 1 sao migrados pela api na subida
--- (api/app/db.py: ALTER TABLE so se a coluna faltar; schema_version 1/2/3 -> 4 -> 5 -> 6 -> 7 -> 8 (D48-D51: usuarios, donos, contador por usuario) -> 9 (D54: counters.channel_override) -> 10 (D57: chat unificado: lives.chat_enabled, set_chat e worker_status aceita 'chat') -> 11 (D61: monitor de sinal: monitor_config/live/samples/events e worker_status aceita 'monitor') -> 12 (D62: alertas por Telegram: telegram_bot/links/codes/config/live_mute/state/outbox) -> 13 (D63: funcionalidades por usuario: users.feat_chat/feat_monitor/feat_telegram; quem ja existia fica com tudo ligado) -> 14 (D64: monitor_config.bitrate_warn_pct/latency_bad_s e telegram_config.on_warn/on_bad: limites de Atencao e Ruim num lugar so, e o Telegram escolhe so o que avisa) -> 15 (D65: monitor_live.renovada_em: quando o canal passou a medir uma live nova) -> 16 (D66: Telegram por CONJUNTO: telegram_links(chat_id, set_id) e telegram_codes.set_id; conversa privada vira uma ligacao por conjunto do dono, grupo e removido); slots com URL viram o conjunto Principal; settings e worker_status sao reconstruidas; nada se perde). Os workers esperam a tabela schema_meta existir
+-- (api/app/db.py: ALTER TABLE so se a coluna faltar; schema_version 1/2/3 -> 4 -> 5 -> 6 -> 7 -> 8 (D48-D51: usuarios, donos, contador por usuario) -> 9 (D54: counters.channel_override) -> 10 (D57: chat unificado: lives.chat_enabled, set_chat e worker_status aceita 'chat') -> 11 (D61: monitor de sinal: monitor_config/live/samples/events e worker_status aceita 'monitor') -> 12 (D62: alertas por Telegram: telegram_bot/links/codes/config/live_mute/state/outbox) -> 13 (D63: funcionalidades por usuario: users.feat_chat/feat_monitor/feat_telegram; quem ja existia fica com tudo ligado) -> 14 (D64: monitor_config.bitrate_warn_pct/latency_bad_s e telegram_config.on_warn/on_bad: limites de Atencao e Ruim num lugar so, e o Telegram escolhe so o que avisa) -> 15 (D65: monitor_live.renovada_em: quando o canal passou a medir uma live nova) -> 16 (D66: Telegram por CONJUNTO: telegram_links(chat_id, set_id) e telegram_codes.set_id; conversa privada vira uma ligacao por conjunto do dono, grupo e removido); -> 17 (D67: ordem das lives so no painel) -> 18 (D68: channel_avatar) -> 19 (D72: visual de cada overlay guardado: modelos e nome da meta em sets/lives, modelo e cor em counters, chat com 16 temas e fonte/cores/hora); slots com URL viram o conjunto Principal; settings e worker_status sao reconstruidas; nada se perde). Os workers esperam a tabela schema_meta existir
 -- e nunca criam nem alteram tabelas.
 -- Colunas e tabelas em ingles; os nomes dos campos do JSON publico (portugues) sao os de /inscritos.json.
 
@@ -22,7 +22,7 @@ CREATE TABLE IF NOT EXISTS schema_meta (
     value TEXT NOT NULL
 ) STRICT;
 
-INSERT OR IGNORE INTO schema_meta (key, value) VALUES ('schema_version', '18');
+INSERT OR IGNORE INTO schema_meta (key, value) VALUES ('schema_version', '19');
 
 ------------------------------------------------------------------------
 -- v8 (D48/D50/D51): usuarios, donos e contador por usuario. A SENHA nao fica aqui (admin.db, credentials).
@@ -57,7 +57,11 @@ CREATE TABLE IF NOT EXISTS counters (
     created_at INTEGER NOT NULL,
     -- v9 (D54): canal que o worker deve ler no lugar do detectado pelos cookies. Escrito SO pela api; o worker le.
     channel_override TEXT CHECK (channel_override IS NULL OR (
-        length(channel_override) = 24 AND channel_override GLOB 'UC*' AND channel_override NOT GLOB '*[^A-Za-z0-9_-]*'))
+        length(channel_override) = 24 AND channel_override GLOB 'UC*' AND channel_override NOT GLOB '*[^A-Za-z0-9_-]*')),
+    -- v19 (D72): visual do overlay do contador guardado (modelo e cor de destaque); font/text_color valem para todos os modelos
+    model TEXT NOT NULL DEFAULT 'padrao' CHECK (model IN ('padrao', 'placa', 'marco', 'anel', 'linha', 'divisor', 'capsula', 'vidro')),
+    color TEXT NOT NULL DEFAULT '#FF0033'
+        CHECK (length(color) = 7 AND color GLOB '#[0-9A-F][0-9A-F][0-9A-F][0-9A-F][0-9A-F][0-9A-F]')
 ) STRICT;
 INSERT OR IGNORE INTO counters (id, owner_id, created_at) VALUES (1, 1, 0);
 
@@ -110,7 +114,11 @@ CREATE TABLE IF NOT EXISTS sets (
         CHECK (length(text_color) = 7 AND text_color GLOB '#[0-9A-F][0-9A-F][0-9A-F][0-9A-F][0-9A-F][0-9A-F]'),
     position   INTEGER NOT NULL DEFAULT 0,
     created_at TEXT    NOT NULL
-        CHECK (created_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T*Z')
+        CHECK (created_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T*Z'),
+    -- v19 (D72): visual guardado do overlay (modelo de likes e de views, nome da meta); '' em goal_name = sem nome
+    model_likes TEXT NOT NULL DEFAULT 'padrao' CHECK (model_likes IN ('padrao', 'placa', 'linha', 'divisor', 'capsula', 'anel', 'vidro', 'placar')),
+    model_views TEXT NOT NULL DEFAULT 'padrao' CHECK (model_views IN ('padrao', 'placa', 'aba', 'plataformas', 'linha', 'divisor', 'capsula', 'vidro', 'placar')),
+    goal_name   TEXT NOT NULL DEFAULT '' CHECK (length(goal_name) <= 40)
 ) STRICT;
 
 CREATE TABLE IF NOT EXISTS lives (
@@ -132,7 +140,11 @@ CREATE TABLE IF NOT EXISTS lives (
     -- v10 (D57): interruptor "entra no chat" da live (a migracao faz ADD COLUMN idempotente)
     chat_enabled INTEGER NOT NULL DEFAULT 0 CHECK (chat_enabled IN (0, 1)),
     -- v17 (D67): ordem das lives SO no painel (0..n-1 por conjunto). JSON publico, overlays e workers seguem a ordem de criacao (id).
-    ui_pos INTEGER NOT NULL DEFAULT 0
+    ui_pos INTEGER NOT NULL DEFAULT 0,
+    -- v19 (D72): visual guardado do overlay da live (nao herda do conjunto)
+    model_likes TEXT NOT NULL DEFAULT 'padrao' CHECK (model_likes IN ('padrao', 'placa', 'linha', 'divisor', 'capsula', 'anel', 'vidro', 'placar')),
+    model_views TEXT NOT NULL DEFAULT 'padrao' CHECK (model_views IN ('padrao', 'placa', 'aba', 'plataformas', 'linha', 'divisor', 'capsula', 'vidro', 'placar')),
+    goal_name   TEXT NOT NULL DEFAULT '' CHECK (length(goal_name) <= 40)
 ) STRICT;
 CREATE INDEX IF NOT EXISTS lives_set_idx ON lives(set_id, position);
 CREATE INDEX IF NOT EXISTS sets_owner_idx ON sets(owner_id, position);
@@ -260,7 +272,8 @@ CREATE TABLE IF NOT EXISTS set_chat (
     set_id        INTEGER PRIMARY KEY REFERENCES sets(id) ON DELETE CASCADE,
     enabled       INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0, 1)),
     theme         TEXT    NOT NULL DEFAULT 'classico' CHECK (theme IN (
-        'cartoon', 'adesivo', 'pixel', 'postit', 'chiclete', 'classico', 'balao', 'vidro', 'minimal', 'terminal', 'rodape')),
+        'cartoon', 'adesivo', 'pixel', 'postit', 'chiclete', 'classico', 'balao', 'vidro', 'minimal', 'terminal', 'rodape',
+        'coluna', 'placas', 'linha', 'divisor', 'capsula')),
     font_size     INTEGER NOT NULL DEFAULT 18 CHECK (font_size BETWEEN 12 AND 40),
     logo_style    TEXT    NOT NULL DEFAULT 'cor' CHECK (logo_style IN ('cor', 'mono', 'sigla')),
     name_color    TEXT    NOT NULL DEFAULT 'usuario' CHECK (name_color IN ('usuario', 'plataforma', 'branco')),
@@ -269,7 +282,12 @@ CREATE TABLE IF NOT EXISTS set_chat (
     hide_commands INTEGER NOT NULL DEFAULT 1 CHECK (hide_commands IN (0, 1)),
     ignored_users TEXT    NOT NULL DEFAULT 'nightbot,streamelements,moobot,streamlabs,botrix' CHECK (length(ignored_users) <= 500),
     max_rate      INTEGER NOT NULL DEFAULT 8 CHECK (max_rate BETWEEN 1 AND 50),
-    updated_at    INTEGER NOT NULL
+    updated_at    INTEGER NOT NULL,
+    -- v19 (D72): fonte ('' = a do tema), cor de destaque e cor do texto ('' ou #RRGGBB maiusculo; '' = a do tema) e hora nas mensagens
+    font          TEXT    NOT NULL DEFAULT '' CHECK (length(font) <= 40),
+    color         TEXT    NOT NULL DEFAULT '' CHECK (color = '' OR (length(color) = 7 AND color GLOB '#[0-9A-F][0-9A-F][0-9A-F][0-9A-F][0-9A-F][0-9A-F]')),
+    text_color    TEXT    NOT NULL DEFAULT '' CHECK (text_color = '' OR (length(text_color) = 7 AND text_color GLOB '#[0-9A-F][0-9A-F][0-9A-F][0-9A-F][0-9A-F][0-9A-F]')),
+    show_time     INTEGER NOT NULL DEFAULT 0 CHECK (show_time IN (0, 1))
 ) STRICT;
 
 ------------------------------------------------------------------------

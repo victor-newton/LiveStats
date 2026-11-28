@@ -5,6 +5,7 @@
 // sai do normal. Texto do servidor só entra por textContent; o gráfico é SVG montado pelo JS (CSP).
 
 import { h, s } from './h.js';
+import { equilibrar } from './grade.js';
 import { platBadge } from './ui.js';
 import { statePill, setStatePill, fmtBitrate, fmtLatency } from './monitor-util.js';
 
@@ -93,6 +94,7 @@ export function abrirTv(aoFechar) {
   const fresco = h('span', { class: 'fresco', id: 'tvFresco', role: 'status', text: 'ao vivo' });
   const sair = h('button', { type: 'button', class: 'btn', id: 'tvSair', text: 'Sair da tela cheia' });
   const grade = h('div', { class: 'tv-g', id: 'tvGrade' });
+  equilibrar(grade, { minItem: 340 }); // D67: um bloco por live sem nenhum sozinho na última linha
   const raiz = h('div', { class: 'tv', id: 'tvRaiz', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'tvTitulo' },
     h('div', { class: 'tv-h' }, titulo, fresco, sair), grade);
   /** @type {Map<number, any>} */

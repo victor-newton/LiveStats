@@ -70,6 +70,11 @@ export async function loadFonts() {
   return resp;
 }
 
+/** A lista fechada de fontes já carregada (cópia). @returns {string[]} */
+export function listaFontes() {
+  return [...fonts];
+}
+
 /** Descarta a lista (sessão encerrada). */
 export function resetFonts() {
   fonts = [];

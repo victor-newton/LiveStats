@@ -10,8 +10,12 @@
 // vêm da própria live ou do conjunto. Os dados vêm de /api/public/lives/{id} ou /api/public/sets/{id} a cada 3 s.
 // Nada vindo do servidor vira HTML: só textContent e CSSOM (style.setProperty).
 
+// D71: com &modelo= (lista fechada em modelos.js) o overlay usa outro visual; fonte/cor/texto/nome vêm do link.
+// D72: sem &modelo= vale o visual guardado no painel (model_likes/model_views/goal_name do JSON); se ele mudar, o overlay
+// troca sozinho no próximo ciclo. Com o modelo 'padrao' a página fica exatamente como era.
 import { criarCarrossel } from './carousel.js';
 import { aplicarAparencia } from './aparencia.js';
+import { lerVisual, visualSalvo, criarModelo } from './modelos.js';
 
 const INTERVALO_MS = 3000;
 const COR_PADRAO = '#FF0033';
@@ -77,6 +81,26 @@ function iniciar(cfg, raiz) {
   const preenchimento = /** @type {HTMLElement} */ (raiz.querySelector('#barra-preenchimento'));
   const carrossel = criarCarrossel(contagem);
   document.title = cfg.metrica === 'likes' ? 'Likes' : 'Espectadores';
+  const doLink = lerVisual(window.location.search, cfg.metrica);
+  /** @type {ReturnType<typeof criarModelo> | null} */
+  let modelo = doLink === null ? null : criarModelo(raiz, cfg.metrica, doLink);
+  const padrao = [...raiz.childNodes]; // o Padrão, para voltar a ele se o visual guardado voltar a 'padrao'
+  let chaveSalva = doLink === null ? '' : null; // null = o link manda; '' = ainda não leu (ou Padrão)
+
+  /** D72: troca o desenho quando o visual guardado muda. @param {any} dados */
+  function seguirSalvo(dados) {
+    if (chaveSalva === null) return;
+    const v = visualSalvo(dados, cfg.metrica);
+    const chave = v === null ? '' : JSON.stringify(v);
+    if (chave === chaveSalva) return;
+    chaveSalva = chave;
+    if (v === null) {
+      modelo = null;
+      raiz.replaceChildren(...padrao);
+    } else {
+      modelo = criarModelo(raiz, cfg.metrica, v);
+    }
+  }
 
   // Com icone=1 o número ganha uma linha: [ícones][número]. Sem ele a página fica exatamente como era.
   /** @type {HTMLElement | null} */
@@ -118,6 +142,28 @@ function iniciar(cfg, raiz) {
     return soma;
   }
 
+  /**
+   * Espectadores por plataforma ao vivo (modelo "Por plataforma"), na ordem YouTube, Twitch, Kick; respeita &plataforma=.
+   * @param {any} dados
+   * @returns {Array<{platform: string, viewers: number}>}
+   */
+  function porPlataforma(dados) {
+    if (cfg.metrica !== 'views') return [];
+    if (!cfg.conjunto) {
+      return typeof dados.platform === 'string' && inteiroNaoNegativo(dados.viewers) ? [{ platform: dados.platform, viewers: dados.viewers }] : [];
+    }
+    const lista = Array.isArray(dados.lives) ? dados.lives : [];
+    return ['youtube', 'twitch', 'kick']
+      .filter((p) => cfg.plataforma === null || cfg.plataforma === p)
+      .map((p) => ({
+        platform: p,
+        viewers: lista.reduce((/** @type {number} */ s, /** @type {any} */ l) => (l && l.platform === p && l.status === 'ao_vivo' && inteiroNaoNegativo(l.viewers) ? s + l.viewers : s), 0),
+        vivo: lista.some((/** @type {any} */ l) => l && l.platform === p && l.status === 'ao_vivo'),
+      }))
+      .filter((x) => x.vivo)
+      .map(({ platform, viewers }) => ({ platform, viewers }));
+  }
+
   /** @param {any} dados */
   function atualizarIcones(dados) {
     if (!cfg.icone) return;
@@ -140,6 +186,14 @@ function iniciar(cfg, raiz) {
         : espectadores(dados);
       if (!inteiroNaoNegativo(valor)) return; // sem valor (ex.: likes de Twitch/Kick): mantém o que já está
       const cor = typeof dados.color === 'string' && COR_VALIDA.test(dados.color) ? dados.color : COR_PADRAO;
+      seguirSalvo(dados);
+
+      if (modelo !== null) {
+        const meta = inteiroNaoNegativo(dados.goal) && dados.goal > 0 ? dados.goal : null;
+        modelo.mostrar({ valor, meta: cfg.metrica === 'likes' ? meta : null, plataformas: porPlataforma(dados) });
+        raiz.hidden = false;
+        return;
+      }
 
       aplicarAparencia(contagem, dados); // fonte e cor do texto (D35)
       if (cfg.metrica === 'likes') {

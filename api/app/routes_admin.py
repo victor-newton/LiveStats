@@ -187,8 +187,8 @@ def put_me(
 # ---------------------------------------------------------------------------- conjuntos e lives (D40, D50)
 _ID_MAX = 2_147_483_647
 
-_SET_COLUMNS = "s.id, s.name, s.goal, s.color, s.font, s.text_color, s.position, s.owner_id, u.username AS owner_username"
-_LIVE_COLUMNS = "l.id, l.set_id, l.url, l.platform, l.ref, l.label, l.goal, l.color, l.font, l.text_color, l.position, l.ui_pos AS pos, l.chat_enabled"
+_SET_COLUMNS = "s.id, s.name, s.goal, s.color, s.font, s.text_color, s.model_likes, s.model_views, s.goal_name, s.position, s.owner_id, u.username AS owner_username"
+_LIVE_COLUMNS = "l.id, l.set_id, l.url, l.platform, l.ref, l.label, l.goal, l.color, l.font, l.text_color, l.model_likes, l.model_views, l.goal_name, l.position, l.ui_pos AS pos, l.chat_enabled"
 _STATS_COLUMNS = "live_id, status, title, viewers, likes, updated_at, error_code"
 
 
@@ -221,6 +221,9 @@ def _set_object(row: sqlite3.Row, lives: list[dict[str, Any]], chat_enabled: boo
         "color": row["color"],
         "font": row["font"],
         "text_color": row["text_color"],
+        "model_likes": row["model_likes"],  # D72
+        "model_views": row["model_views"],
+        "goal_name": row["goal_name"],
         "position": row["position"],
         "owner": {"id": row["owner_id"], "username": row["owner_username"]},
         "lives": lives,
@@ -403,10 +406,14 @@ def post_set(
             if conn.execute("SELECT count(*) FROM sets").fetchone()[0] >= state.settings.max_sets_total:
                 raise _limit_error(f"Limite geral de {state.settings.max_sets_total} conjuntos do sistema atingido")
             cur = conn.execute(
-                "INSERT INTO sets (owner_id, name, goal, color, font, text_color, position, created_at) VALUES "
-                "(?, ?, ?, COALESCE(?, '#FF0033'), COALESCE(?, 'Roboto'), COALESCE(?, '#FFFFFF'), "
+                "INSERT INTO sets (owner_id, name, goal, color, font, text_color, model_likes, model_views, goal_name, position, created_at) "
+                "VALUES (?, ?, ?, COALESCE(?, '#FF0033'), COALESCE(?, 'Roboto'), COALESCE(?, '#FFFFFF'), "
+                "COALESCE(?, 'padrao'), COALESCE(?, 'padrao'), COALESCE(?, ''), "
                 "(SELECT COALESCE(MAX(position), -1) + 1 FROM sets WHERE owner_id = ?), ?)",
-                (ctx.user.id, body.name, body.goal, body.color, body.font, body.text_color, ctx.user.id, iso_seconds(state.clock.now())),
+                (
+                    ctx.user.id, body.name, body.goal, body.color, body.font, body.text_color,
+                    body.model_likes, body.model_views, body.goal_name, ctx.user.id, iso_seconds(state.clock.now()),
+                ),
             )
             history.record_event(conn, state.clock.now(), "info", "set_created", f"Conjunto criado: {body.name}")
             audit.record(conn, state.clock.now(), ctx.user.id, ctx.user.username, "set_created", body.name, f"id {cur.lastrowid}")
@@ -428,7 +435,7 @@ def put_set(
     state: AppState = Depends(get_state),
 ) -> dict[str, Any]:
     body = validate_body(SetUpdate, parse_json(raw))
-    sets, values = _updates(body, ("name", "goal", "color", "font", "text_color"))
+    sets, values = _updates(body, ("name", "goal", "color", "font", "text_color", "model_likes", "model_views", "goal_name"))
     owner = _scope(ctx)
     with db.connection(db.open_shared, state.settings.db_path) as conn:
         with db.transaction(conn, immediate=True):
@@ -535,12 +542,14 @@ def post_live(
             used = [r[0] for r in conn.execute("SELECT color FROM lives WHERE set_id = ?", (set_id,))]
             color = body.color or history.next_color(platform, used)
             cur = conn.execute(
-                "INSERT INTO lives (set_id, url, platform, ref, label, goal, color, font, text_color, position, ui_pos, created_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(position), 0) + 1 FROM lives WHERE set_id = ?), "
+                "INSERT INTO lives (set_id, url, platform, ref, label, goal, color, font, text_color, model_likes, model_views, "
+                "goal_name, position, ui_pos, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, 'padrao'), COALESCE(?, 'padrao'), COALESCE(?, ''), (SELECT COALESCE(MAX(position), 0) + 1 FROM lives WHERE set_id = ?), "
                 "(SELECT COALESCE(MAX(ui_pos), -1) + 1 FROM lives WHERE set_id = ?), ?)",
                 (
                     set_id, body.url, platform, ref, body.label or "", body.goal,
                     color, body.font or parent["font"], body.text_color or parent["text_color"],
+                    body.model_likes, body.model_views, body.goal_name,  # D72: a live NAO herda do conjunto
                     set_id, set_id, iso_seconds(state.clock.now()),
                 ),
             )
@@ -563,7 +572,7 @@ def put_live(
     body = validate_body(LiveUpdate, parse_json(raw))
     if body.chat_enabled:  # D63: so ligar a live no chat exige o recurso; desligar sempre pode
         require_feature(ctx.user, "chat")
-    columns, values = _updates(body, ("url", "label", "goal", "color", "font", "text_color", "chat_enabled"))
+    columns, values = _updates(body, ("url", "label", "goal", "color", "font", "text_color", "model_likes", "model_views", "goal_name", "chat_enabled"))
     new_target: tuple[str, str] | None = None
     if "url" in body.model_fields_set:
         new_target = detect(body.url)  # type: ignore[assignment]
@@ -700,7 +709,7 @@ def put_counter(
     state: AppState = Depends(get_state),
 ) -> dict[str, Any]:
     body = validate_body(CounterWrite, parse_json(raw))
-    columns, values = _updates(body, ("font", "text_color"))
+    columns, values = _updates(body, ("font", "text_color", "model", "color"))
     if "channel_id" in body.model_fields_set:  # D54: None volta a deteccao automatica
         columns.append("channel_override = ?")
         values.append(body.channel_id)

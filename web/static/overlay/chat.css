@@ -165,3 +165,29 @@ body { --fs: 18px; font-family: "Inter", "Segoe UI", system-ui, sans-serif; line
   .msg, .band-tag i, .t-terminal .msg:last-child .txt::after, .t-pixel .msg:last-child::after { animation: none !important; }
   .msg.out { transition: none; }
 }
+
+/* ---------- D71: temas discretos do catálogo (só pelo link, &tema=). Leem a personalização do link:
+   --accent (cor de destaque), --tx (cor do texto) e --ff (fonte); sem ela, os valores originais abaixo. ---------- */
+.msg[data-p="yt"] { --pc: var(--yt); }
+.msg[data-p="tw"] { --pc: var(--tw); }
+.msg[data-p="kk"] { --pc: var(--kk); }
+.chat:not(.t-terminal) .msg > .hora { margin-right: 8px; opacity: .55; font-size: .82em; font-variant-numeric: tabular-nums; }
+.t-coluna .list { left: 0; right: 0; padding: 12px 14px; gap: 6px; background: rgba(10,10,14,.55); border-radius: 10px; }
+.t-coluna .msg { color: var(--tx, #fff); font: 500 var(--fs)/1.35 var(--ff, "Manrope"), sans-serif; animation: up .25s ease-out both; }
+.t-coluna .txt { margin-left: 6px; }
+.t-placas .list { gap: 6px; }
+.t-placas .msg { color: var(--tx, #fff); font: 500 var(--fs)/1.35 var(--ff, "Manrope"), sans-serif; background: rgba(12,12,18,.86); border-left: 4px solid var(--pc); padding: 8px 12px; border-radius: 0 6px 6px 0; animation: up .25s ease-out both; }
+.t-placas .txt { margin-left: 6px; }
+.t-linha .list { gap: 0; }
+.t-linha .msg { color: var(--tx, #fff); font: 500 var(--fs)/1.35 var(--ff, "Manrope"), sans-serif; padding: 7px 0; border-bottom: 1px solid rgba(255,255,255,.18); text-shadow: 0 1px 3px rgba(0,0,0,.6); animation: up .25s ease-out both; }
+.t-linha .txt { margin-left: 8px; }
+.t-divisor .list { gap: 8px; }
+.t-divisor .msg { color: var(--tx, #fff); font: 500 var(--fs)/1.35 var(--ff, "Manrope"), sans-serif; padding: 2px 12px; border-left: 3px solid var(--pc); text-shadow: 0 1px 3px rgba(0,0,0,.6); animation: up .25s ease-out both; }
+.t-divisor .txt { margin-left: 8px; }
+.t-capsula .list { gap: 6px; }
+.t-capsula .msg { color: var(--tx, #fff); font: 500 var(--fs)/1.35 var(--ff, "Inter"), sans-serif; background: rgba(18,18,24,.62); border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent); border-radius: 999px; padding: 7px 16px; align-self: flex-start; animation: up .25s ease-out both; }
+.t-capsula .txt { margin-left: 6px; }
+
+/* ---------- D72: fonte e cor do texto escolhidas na aba Chat (ou no link) valem em todos os temas, também nos 11 antigos. ---------- */
+.com-fonte .msg, .com-fonte .msg .name, .com-fonte .msg .txt, .com-fonte .band { font-family: var(--ff) !important; }
+.com-texto .msg .txt { color: var(--tx) !important; }
