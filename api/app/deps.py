@@ -14,6 +14,7 @@ from .auth import SESSION_COOKIE, AdminAuth, Ctx, ip_allowed, is_unsafe_method
 from .clock import Clock
 from .config import Settings
 from .cookies import CookieSealer
+from .features import DISABLED_CODE, DISABLED_MESSAGE
 from .schemas import sanitize_errors
 
 MAX_BODY_BYTES = 256 * 1024  # D13: 256 KiB (o Nginx tambem limita)
@@ -73,6 +74,22 @@ def require_session(request: Request, state: AppState = Depends(get_state)) -> C
     if ctx.user.must_change and request.url.path not in _ALLOWED_WHILE_MUST_CHANGE:
         raise ApiError(403, "Troque a senha provisória para continuar", "password_change_required")
     return ctx
+
+
+def require_feature(user, key: str) -> None:
+    """D63: 403 ``feature_disabled`` se a conta (nunca o mestre) nao tem o recurso; ``contador`` mantem o codigo ``counter_disabled``."""
+    if not user.features[key]:
+        raise ApiError(403, DISABLED_MESSAGE, "counter_disabled" if key == "contador" else DISABLED_CODE)
+
+
+def feature_gate(key: str):
+    """Dependency de roteador/rota: sessao valida (e troca de senha em dia) e o recurso liberado para o dono da sessao."""
+
+    def gate(ctx: Ctx = Depends(require_session)) -> Ctx:
+        require_feature(ctx.user, key)
+        return ctx
+
+    return gate
 
 
 def require_csrf(request: Request, ctx: Ctx = Depends(require_session)) -> Ctx:

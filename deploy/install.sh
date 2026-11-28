@@ -245,6 +245,13 @@ for f in cookie_private_key.txt cookie_public_key.txt admin_password_hash.txt ad
   [ -s "$SEG/$f" ] || die "Falta $SEG/$f."
 done
 ok "Os 5 arquivos de secrets existem e sao legiveis pelos containers (modo 644 em pasta 700)."
+# D62: token do bot do Telegram e OPCIONAL, mas o Compose exige que o arquivo exista. Vazio = alertas por Telegram desligados.
+# Nunca sobrescreve um token ja instalado. Para ligar, veja guia/manutencao.md (o token e colado direto no arquivo, no servidor).
+if [ ! -e "$SEG/telegram_bot_token.txt" ]; then
+  ( umask 077; : > "$SEG/telegram_bot_token.txt" )
+  chmod 644 "$SEG/telegram_bot_token.txt"
+  ok "telegram_bot_token.txt criado vazio (alertas por Telegram desligados ate colocar o token do bot)."
+fi
 
 # ---- 7. subir ----------------------------------------------------------------------------------------
 titulo "Subindo os servicos"

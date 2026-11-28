@@ -1,32 +1,40 @@
 // @ts-check
-// Tela do conjunto: 4 números, gráfico de linha (espectadores + likes, períodos 5/30/60/120 min), rosca por live,
-// lista de lives que expande (links + configurações + prévia do overlay) e links do conjunto.
+// Tela do conjunto (aba Visão geral, redesenho do painel): 4 números (espectadores, likes contra a meta, pico do período e sinal),
+// gráfico (Público | Bitrate | Latência) e UMA tabela de lives: espectadores, participação e sinal na mesma linha, com ⋯ (copiar
+// links, aparência e configurações, abrir na plataforma, remover com Desfazer) e o painel de links e configurações que expande.
+// Chat, Links e Sinal têm abas próprias. A rosca, os chips e o cartão "Sinal das transmissões" saíram (repetiam a mesma live).
 // Dados do servidor só entram por textContent/valores de campo. A atualização de 5 s só TROCA valores.
 
 import { api } from './api.js';
 import { byId } from './dom.js';
 import { crumbs } from './nav.js';
 import { h, icon, setStyle } from './h.js';
-import { lineChart, donutChart, ring } from './charts.js';
-import { setAccent } from './glow.js';
+import { lineChart } from './charts.js';
 import { fontDropdown, setFontValue } from './fonts.js';
 import { dropdown, setDropdownOptions } from './dropdown.js';
 import { infoTip, setInfoTip } from './infotip.js';
 import { write, readGoal, requestRefresh, sessionLost } from './net.js';
-import { liveEndpoints, setEndpoints } from './endpoints.js';
+import { liveEndpoints } from './endpoints.js';
 import {
-  colorField, overlayPreview, collapse, linkItem, statusPill, setPill, platBadge, platLogo, armedButton, toast,
+  colorField, overlayPreview, collapse, linkItem, statusPill, setPill, platBadge, syncAvatar, toast, toastAcao, copiarTexto,
 } from './ui.js';
+import { abrirMenu } from './menu.js';
+import { abrirMeta } from './metaedit.js';
+import { openCoordLinks } from './coordlinks.js';
 import {
-  state, setById, liveStats, liveName, sortedLives, setTotals,
+  state, setById, liveStats, liveName, sortedLives, setTotals, hasFeature,
 } from './store.js';
 import { showMessage, clearMessage } from './dom.js';
 import {
-  fmt, fmtDec, hhmm, reduced, safeColor, setText, toEpoch, PLATFORM_NAME, PLATFORM_CLASS,
+  fmt, fmtDec, hhmm, reduced, safeColor, setText,
 } from './util.js';
+import { fmtBitrate } from './monitor-util.js';
 import { openAddLive, openConfigSet } from './dialogs.js';
 import { openExportPng } from './exportpng.js';
-import { initChat, renderChat, resetChat } from './chat.js';
+import { fetchResumo, resetResumo, resumoOf, setMonitorOpener } from './monitor-resumo.js';
+import { buildSinalBox, loadSinal, resetSinal, setFoco } from './conjunto-sinal.js';
+import { arrastavel, sincronizar } from './arrastar.js';
+import { opcoesOrdem } from './ordem.js';
 
 const ERROR_TEXTS = {
   blocked: 'bloqueado pela plataforma',
@@ -38,11 +46,14 @@ const ERROR_TEXTS = {
   invalid_response: 'resposta inválida',
 };
 const RANGES = [[5, 'Últimos 5 min'], [30, 'Últimos 30 min'], [60, 'Última hora'], [120, 'Últimas 2 horas'], ['sessao', 'Toda a live']];
-const STATE_TEXT = /** @type {Record<string, string>} */ ({
-  ao_vivo: 'ao vivo', encerrada: 'encerrada', agendada: 'agendada', offline: 'offline', erro: 'erro',
-});
-const CHIP_HINT = '';
+const SINAL_TXT = /** @type {Record<string, string>} */ ({ atencao: 'Atenção', ruim: 'Ruim', sem_sinal: 'Sem sinal', sem_dados: 'Sem dados', inativa: '—' });
+const REMOVER_MS = 10000;
+/** Lives removidas que ainda podem voltar (Desfazer): id -> timer do DELETE. */
+const pendentes = new Map();
 const STEP_TEXT = { 10: '10 s', 30: '30 s', 60: 'minuto' };
+const TABS = /** @type {const} */ ([['publico', 'Público'], ['bitrate', 'Bitrate'], ['latencia', 'Latência']]);
+/** @type {'publico' | 'bitrate' | 'latencia'} */
+let tab = 'publico';
 
 /** @typedef {ReturnType<typeof buildLive>} LiveItem */
 
@@ -52,8 +63,6 @@ const R = {};
 let items = new Map();
 let builtFor = /** @type {number | null} */ (null);
 let chartKey = '';
-let donutKey = '';
-let linksKey = '';
 let pendingAnimate = false;
 let focusKey = '';
 let crumbKey = '';
@@ -63,6 +72,7 @@ let navigateTo = () => {};
 /** @param {(route: import('./store.js').Route) => void} fn */
 export function setNavigator(fn) {
   navigateTo = fn;
+  setMonitorOpener((setId) => navigateTo({ screen: 'monitor', setId, focus: null, userId: state.route.userId ?? null }));
 }
 
 /** @param {HTMLElement} node @param {string} text */
@@ -90,6 +100,8 @@ export function initConjunto() {
   R.subTip = infoTip('A leitura de cada live acontece a cada 10 segundos. Os números do conjunto somam todas as lives dele.', { label: 'Sobre a leitura das lives' });
   R.btnConfig = h('button', { type: 'button', class: 'btn', id: 'btnConfigSet' }, icon('gear', 14), 'Configurar conjunto');
   R.btnAdd = h('button', { type: 'button', class: 'btn btn-primary', id: 'btnAddLive' }, icon('plus', 14), 'Adicionar live');
+  R.btnCoord = h('button', { type: 'button', class: 'btn', id: 'btnCoord' }, icon('link', 14), 'Link da coordenação');
+  R.btnCoord.addEventListener('click', () => { const s = setById(state.route.setId); if (s) openCoordLinks(s); });
   R.btnConfig.addEventListener('click', () => { const s = setById(state.route.setId); if (s) openConfigSet(s); });
   R.btnAdd.addEventListener('click', () => { const s = setById(state.route.setId); if (s) openAddLive(s); });
 
@@ -100,13 +112,19 @@ export function initConjunto() {
   R.kMax = h('b', { class: 'num' });
   R.kLikes = h('span', { class: 'num v', id: 'kLikes' });
   R.kGoal = h('small', { class: 'num', id: 'kGoal' });
-  R.ring = ring({ pct: null, color: '#34D399', center: '—', size: 58, label: 'Likes em relação à meta', animate: true });
-  R.ringFoot = h('div', { class: 'foot', text: 'sem meta definida' });
-  R.kOn = h('span', { class: 'num v', id: 'kOn' });
-  R.kOnOf = h('small', { class: 'num' });
-  R.pills = h('div', { class: 'foot pills' });
-  R.kPeak = h('span', { class: 'num v', id: 'kPeak' });
-  R.peakFoot = h('div', { class: 'foot' });
+  // meta de likes: bloco sem moldura no topo do cartão do gráfico (só na aba Público); a barra fina mostra o progresso
+  R.goalFill = h('i');
+  R.goalBar = h('div', { class: 'goal-bar', role: 'progressbar', 'aria-label': 'Likes em relação à meta', 'aria-valuemin': '0', 'aria-valuemax': '100' }, R.goalFill);
+  R.goalFoot = h('div', { class: 'goal-foot', text: 'sem meta definida' });
+  R.goalVal = h('div', { class: 'goal-val' }, R.kLikes, ' ', R.kGoal);
+  R.btnMeta = h('button', { type: 'button', class: 'lapis', id: 'btnMeta', 'aria-label': 'Editar a meta de likes', 'aria-haspopup': 'dialog', 'aria-expanded': 'false', title: 'Editar a meta' }, icon('pencil', 14));
+  R.btnMeta.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    const s = setById(state.route.setId);
+    if (s) abrirMeta(R.btnMeta, escoposMeta(s));
+  });
+  R.goalBox = h('div', { class: 'kpi stat-goal', id: 'cardGoal' },
+    h('small', { class: 'goal-label', text: 'Likes (YouTube)' }), R.goalVal, R.goalBar, R.goalFoot, R.btnMeta);
   const live = (/** @type {string} */ t) => h('span', { class: 'badge-live' }, h('i'), t);
 
   // cartão grande: gráfico de linha suave
@@ -127,58 +145,56 @@ export function initConjunto() {
   R.svg.setAttribute('aria-label', 'Gráfico de linha de espectadores e likes');
   R.tip = h('div', { class: 'tip', hidden: true });
   R.range.addEventListener('change', () => void changeRange());
+  // abas Público | Bitrate | Latência (Público = gráfico de sempre; as outras desenham o sinal das lives)
+  R.titleTxt = h('span', { id: 'chartTitle' }, 'Espectadores e likes');
+  R.tabBtns = new Map(TABS.map(([id, text]) => [id, h('button', { type: 'button', class: 'seg-btn', id: `tab-${id}`, 'data-tab': id, 'aria-pressed': String(id === tab), text })]));
+  R.tabs = h('div', { class: 'seg chart-tabs', id: 'chartTabs', role: 'group', 'aria-label': 'Dado do gráfico' }, ...R.tabBtns.values());
+  for (const [id, btn] of R.tabBtns) btn.addEventListener('click', () => void setTab(id));
+  R.tabs.addEventListener('keydown', (/** @type {KeyboardEvent} */ ev) => {
+    const btns = [...R.tabBtns.values()];
+    const at = btns.indexOf(/** @type {any} */ (document.activeElement));
+    const to = ev.key === 'ArrowRight' ? at + 1 : ev.key === 'ArrowLeft' ? at - 1 : ev.key === 'Home' ? 0 : ev.key === 'End' ? btns.length - 1 : null;
+    if (at < 0 || to === null) return;
+    ev.preventDefault();
+    btns[(to + btns.length) % btns.length].focus();
+  });
+  R.sinalBox = buildSinalBox();
+  R.sigBig = h('span', { class: 'num v big', id: 'sigBig' });
+  R.sigBigLabel = h('div', { class: 'stat-sub', id: 'sigBigLabel' });
+  R.sigSide = h('span', { class: 'num', id: 'sigSide' });
+  R.pubMain = h('div', { class: 'kpi', id: 'kpiViewers' }, h('small', { text: 'Espectadores agora' }), h('div', { class: 'kpi-v' }, R.kViewers, R.tViewers));
+  R.pubSide = h('div', { class: 'kpi', id: 'kpiPico' }, h('small', { text: 'Pico no período' }), h('div', { class: 'kpi-v' }, R.kMax), h('span', { class: 'kpi-s' }, 'média ', R.kAvg));
+  R.kSinal = h('b', { class: 'num', id: 'kSinal' });
+  R.kSinalSub = h('span', { class: 'kpi-s', id: 'kSinalSub' });
+  R.kpiSinal = h('button', { type: 'button', class: 'kpi kpi-link', id: 'kpiSinal', 'aria-label': 'Abrir o sinal das lives' }, h('small', { text: 'Sinal' }), h('div', { class: 'kpi-v' }, R.kSinal), R.kSinalSub);
+  R.kpiSinal.addEventListener('click', () => navigateTo({ screen: 'monitor', setId: state.route.setId, focus: null, userId: state.route.userId ?? null }));
+  R.kpis = h('div', { class: 'kpis', id: 'setKpis' }, R.pubMain, R.goalBox, R.pubSide, R.kpiSinal);
+  R.sigMain = h('div', { class: 'stat-main', hidden: true }, h('div', { class: 'value' }, R.sigBig), R.sigBigLabel);
+  R.sigSideBox = h('div', { class: 'stat-side', hidden: true }, h('span', null, R.sigSide));
+  R.legendPub = h('div', { class: 'legend' },
+    h('span', null, h('i', { class: 'lg views' }), 'Espectadores'),
+    h('span', null, h('i', { class: 'lg likes' }), 'Likes'));
+  R.legendSig = h('div', { class: 'legend', id: 'sigLegend', hidden: true });
+  R.pubBox = h('div', { class: 'chart-box' }, R.svg, R.tip);
+  R.sinalBox.root.hidden = true;
   const chartCard = h('div', { class: 'card glow-card acc-indigo b-chart', id: 'cardChart' },
-    h('div', { class: 'card-title' }, h('span', null, 'Espectadores e likes'), live('ao vivo')),
+    h('div', { class: 'card-title' }, R.titleTxt, R.tabs, live('ao vivo')),
     h('div', { class: 'stat-row' },
-      h('div', { class: 'stat-main' }, h('div', { class: 'value' }, R.kViewers), h('div', { class: 'stat-sub' }, 'espectadores agora ', R.tViewers)),
-      h('div', { class: 'stat-side' }, h('span', null, 'média ', R.kAvg), h('span', null, 'pico ', R.kMax)),
-      h('div', { class: 'card-tools' },
-        h('div', { class: 'legend' },
-          h('span', null, h('i', { class: 'lg views' }), 'Espectadores'),
-          h('span', null, h('i', { class: 'lg likes' }), 'Likes')),
-        R.range, R.exportBtn)),
+      R.sigMain, R.sigSideBox,
+      h('div', { class: 'card-tools' }, R.legendPub, R.legendSig, R.range, R.exportBtn)),
     h('div', { class: 'chart-sub' }, R.lineTip, R.lineSub, R.tChart, R.stopped),
-    h('div', { class: 'chart-box' }, R.svg, R.tip));
+    R.pubBox, R.sinalBox.root);
 
-  // cartão alto: rosca
-  R.donut = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  R.donut.setAttribute('id', 'donut');
-  R.donut.setAttribute('viewBox', '0 0 220 220');
-  R.donut.setAttribute('role', 'img');
-  R.donut.setAttribute('aria-label', 'Gráfico de rosca da participação de cada live');
-  R.shareList = h('div', { class: 'share-list', id: 'shareList' });
-  const donutCard = h('div', { class: 'card glow-card acc-fuchsia b-donut' },
-    h('div', { class: 'card-title' }, h('span', { class: 'title-row' }, 'Participação por live', infoTip('Quanto cada live soma nos espectadores agora. Toque numa fatia ou numa linha da lista para fixar o destaque.', { label: 'Sobre a participação por live' }))),
-    h('div', { class: 'donut-wrap' }, R.donut), R.shareList);
-
-  // cartões pequenos
-  const goalCard = h('div', { class: 'card glow-card acc-emerald kpi', id: 'cardGoal' },
-    h('div', { class: 'card-title' }, h('span', null, 'Likes e meta (só YouTube)')),
-    h('div', { class: 'kpi-ring' }, R.ring.root,
-      h('div', null, h('div', { class: 'value' }, R.kLikes, ' ', R.kGoal), R.ringFoot)));
-  const onCard = h('div', { class: 'card glow-card acc-cyan kpi' },
-    h('div', { class: 'card-title' }, h('span', null, 'Lives ao vivo')),
-    h('div', { class: 'value' }, R.kOn, ' ', R.kOnOf), R.pills);
-  const peakCard = h('div', { class: 'card glow-card acc-amber kpi' },
-    h('div', { class: 'card-title' }, h('span', null, 'Pico de hoje')),
-    h('div', { class: 'value' }, R.kPeak), R.peakFoot);
-
-  // cartão largo: lives como chips (estilo "Tech stack")
-  R.chips = h('div', { class: 'chips', id: 'liveChips', role: 'group', 'aria-label': 'Lives do conjunto' });
-  R.chipDesc = h('p', { class: 'chip-desc', id: 'chipDesc', 'aria-live': 'polite', text: CHIP_HINT });
-  R.list = h('div', { class: 'lives', id: 'livesList' });
-  R.empty = h('p', { class: 'empty', text: 'Este conjunto ainda não tem lives.', hidden: true });
-  R.btnAddRow = h('button', { type: 'button', class: 'add-row', id: 'btnAddRow' }, icon('plus', 16), 'Adicionar live: cole o link do YouTube, da Twitch ou do Kick');
-  R.btnAddRow.addEventListener('click', () => { const s = setById(state.route.setId); if (s) openAddLive(s); });
-  R.cardLives = h('div', { class: 'card glow-card acc-amber b-wide', id: 'cardLives' },
-    h('div', { class: 'card-title' }, h('span', { class: 'title-row' }, 'Lives', infoTip('Toque ou clique numa live para abrir os links e as configurações dela. Passe o mouse ou use Tab para ver o título, os espectadores e os likes.', { label: 'Sobre as lives' }))),
-    R.chips, R.chipDesc, R.list, R.empty, R.btnAddRow);
-
-  // links
-  R.links = h('div', { class: 'links-grid', id: 'setLinks' });
-  R.cardLinks = h('div', { class: 'card glow-card acc-indigo b-wide', id: 'cardLinks' },
-    h('div', { class: 'card-title' }, h('span', { class: 'title-row' }, 'Links do conjunto', infoTip('Somam todas as lives acima. Use no OBS, no vMix ou em artes próprias.', { label: 'Sobre os links do conjunto' }))),
-    R.links);
+  // tabela única de lives: uma linha por live (espectadores, participação, sinal e ⋯); a ordem é por arrasto (D67)
+  R.list = h('div', { class: 'lives', id: 'livesList', role: 'list', 'aria-label': 'Lives do conjunto' });
+  arrastavel(R.list, opcoesOrdem((el) => el.querySelector('.live-heading')?.textContent || 'Live'));
+  R.empty = h('p', { class: 'empty', text: 'Este conjunto ainda não tem lives. Use Adicionar live, acima.', hidden: true });
+  R.livesHead = h('div', { class: 'live-row live-head', 'aria-hidden': 'true' },
+    h('span'), h('span', { text: 'Live' }), h('span', { class: 'c-status', text: 'Estado' }), h('span', { class: 'cell-num', text: 'Agora' }),
+    h('span', { class: 'cell-num c-likes', text: 'Likes' }), h('span', { class: 'c-share', text: 'Participação' }), h('span', { class: 'c-sinal', text: 'Sinal' }), h('span'), h('span'));
+  R.cardLives = h('div', { class: 'card b-wide', id: 'cardLives' },
+    h('div', { class: 'card-title' }, h('span', { class: 'title-row' }, 'Lives'), h('span', { class: 'hint so-pc', text: 'arraste para reordenar' })),
+    R.livesHead, R.list, R.empty);
 
   R.crumbs = h('div', { class: 'crumbs-box', id: 'setCrumbs' });
   R.picker = dropdown({ id: 'setPicker', label: 'Ir para outro conjunto', className: 'select picker' }).el;
@@ -188,8 +204,9 @@ export function initConjunto() {
     if (Number.isInteger(id) && id !== state.route.setId) navigateTo({ screen: 'conjunto', setId: id, focus: null, userId: owner });
   });
   scr.replaceChildren(
-    h('div', { class: 'head' }, h('div', null, R.crumbs, R.title, h('div', { class: 'sub-row' }, R.sub, R.subTip)), h('div', { class: 'actions' }, R.btnConfig, R.btnAdd)),
-    h('div', { class: 'bento bento-210' }, chartCard, donutCard, h('div', { class: 'b-side' }, goalCard, onCard, peakCard), R.cardLives, R.cardLinks, initChat()));
+    h('div', { class: 'head' }, h('div', null, R.crumbs, R.title, h('div', { class: 'sub-row' }, R.sub, R.subTip)), h('div', { class: 'actions' }, R.btnCoord, R.btnConfig, R.btnAdd)),
+    R.kpis,
+    h('div', { class: 'bento bento-conj' }, chartCard, R.cardLives));
 }
 
 /** Descarta o conteúdo (sessão encerrada). */
@@ -197,21 +214,19 @@ export function resetConjunto() {
   items = new Map();
   builtFor = null;
   chartKey = '';
-  donutKey = '';
-  linksKey = '';
   focusKey = '';
   crumbKey = '';
   if (R.crumbs) R.crumbs.replaceChildren();
+  for (const t of pendentes.values()) clearTimeout(t);
+  pendentes.clear();
   if (R.list) R.list.replaceChildren();
-  if (R.chips) R.chips.replaceChildren();
-  if (R.chipDesc) R.chipDesc.textContent = CHIP_HINT;
   if (R.svg) R.svg.replaceChildren();
-  if (R.donut) R.donut.replaceChildren();
-  if (R.shareList) R.shareList.replaceChildren();
-  if (R.links) R.links.replaceChildren();
   if (R.title) { R.title.textContent = ''; R.sub.textContent = ''; }
   if (R.tip) R.tip.hidden = true;
-  resetChat();
+  resetResumo();
+  resetSinal();
+  tab = 'publico';
+  syncTab();
 }
 
 /** @returns {Promise<import('./api.js').ApiResponse[]>} */
@@ -219,11 +234,47 @@ export async function fetchExtra() {
   const id = state.route.setId;
   if (id === null || !setById(id)) return [];
   const range = state.range;
-  const resp = await api('GET', `/api/admin/sets/${id}/history?range=${range}`);
+  const [resp, resumo] = await Promise.all([
+    api('GET', `/api/admin/sets/${id}/history?range=${range}`),
+    hasFeature('monitor') ? fetchResumo(id).catch(() => null) : Promise.resolve(null), // monitor fora do ar não derruba a tela: o cartão avisa (D63: sem o recurso nem pergunta)
+  ]);
   if (resp.ok && resp.data && Array.isArray(resp.data.points) && state.range === range) {
     state.hist.set(id, { range, data: resp.data });
   }
-  return [resp];
+  const lost = tab !== 'publico' ? await loadSinal(/** @type {any} */ (setById(id)), false) : null; // aba do sinal: séries do mesmo período
+  return [resp, ...(resumo ? [resumo] : []), ...(lost ? [lost] : [])];
+}
+
+/** Reflete a aba escolhida (botões, título, números, legenda, ferramentas e a caixa do gráfico). */
+function syncTab() {
+  if (!R.tabBtns) return;
+  const pub = tab === 'publico';
+  for (const [id, btn] of R.tabBtns) btn.setAttribute('aria-pressed', String(id === tab));
+  setTxt(R.titleTxt, pub ? 'Espectadores e likes' : tab === 'bitrate' ? 'Bitrate das lives' : 'Latência das lives'); // o cabeçalho não se reorganiza
+  R.legendPub.hidden = !pub;
+  R.sigMain.hidden = pub;
+  R.sigSideBox.hidden = pub;
+  R.legendSig.hidden = pub;
+  R.pubBox.hidden = !pub;
+  R.sinalBox.root.hidden = pub;
+  if (!pub) { R.tChart.hidden = true; R.stopped.hidden = true; }
+  /** @type {HTMLButtonElement} */ (R.exportBtn).disabled = !pub;
+  R.exportBtn.title = pub ? '' : 'A exportação em PNG vale para o gráfico de público. Volte à aba Público.';
+}
+
+/** @param {'publico' | 'bitrate' | 'latencia'} next */
+async function setTab(next) {
+  if (next === tab) return;
+  tab = next;
+  chartKey = ''; // ao voltar ao Público o gráfico é redesenhado com o estado atual
+  syncTab();
+  const set = setById(state.route.setId);
+  if (!set) return;
+  renderChart(false); // Público: redesenha; sinal: desenha o que já existe (ou "Carregando")
+  if (tab === 'publico') return;
+  const lost = await loadSinal(set, false);
+  if (lost) { sessionLost(); return; }
+  if (tab !== 'publico') renderChart(false);
 }
 
 async function changeRange() {
@@ -245,6 +296,7 @@ async function changeRange() {
 /** @param {boolean} first */
 function renderChart(first) {
   const set = setById(state.route.setId);
+  if (tab !== 'publico') { renderSinal(set); return; }
   const hs = set ? state.hist.get(set.id) : null;
   const data = hs && hs.range === state.range ? hs.data : null;
   const pts = data ? data.points : [];
@@ -273,6 +325,44 @@ function renderChart(first) {
 }
 
 /**
+ * Metas que o lápis edita: a do conjunto (soma das lives) e a de cada live do YouTube. `primeira` = id da live que abre
+ * selecionada (o lápis da linha); sem ela, abre na do conjunto.
+ * @param {any} set
+ * @param {number} [primeira]
+ * @returns {import('./metaedit.js').Escopo[]}
+ */
+function escoposMeta(set, primeira) {
+  const tot = setTotals(set);
+  /** @param {string} path @param {number | null} antes @param {number | null} meta @param {string} nome */
+  const gravar = async (path, antes, meta, nome) => {
+    const resp = await write('PUT', path, { goal: meta }, null);
+    if (!resp) return false;
+    await requestRefresh();
+    toastAcao(meta === null ? `${nome}: sem meta` : `${nome}: meta ${fmt(meta)}`, 'Desfazer', () => {
+      void write('PUT', path, { goal: antes }, null).then(() => requestRefresh());
+    });
+    return true;
+  };
+  /** @type {import('./metaedit.js').Escopo[]} */
+  const lista = [{
+    rotulo: 'Conjunto (soma)', meta: typeof set.goal === 'number' ? set.goal : null, likes: tot.likes,
+    salvar: (m) => gravar(`/api/admin/sets/${set.id}`, set.goal ?? null, m, 'Conjunto'),
+  }];
+  for (const l of set.lives) {
+    if (l.platform !== 'youtube') continue;
+    const st = liveStats(l);
+    lista.push({
+      rotulo: liveName(l), meta: typeof l.goal === 'number' ? l.goal : null, likes: st && typeof st.likes === 'number' ? st.likes : null,
+      salvar: (m) => gravar(`/api/admin/lives/${l.id}`, l.goal ?? null, m, liveName(l)),
+    });
+  }
+  const yt = set.lives.filter((/** @type {any} */ x) => x.platform === 'youtube');
+  const i = primeira === undefined ? -1 : yt.findIndex((/** @type {any} */ x) => x.id === primeira) + 1;
+  if (i > 0) lista.unshift(...lista.splice(i, 1));
+  return lista;
+}
+
+/**
  * @param {any} live
  * @param {any} set
  */
@@ -290,25 +380,24 @@ function buildLive(live, set) {
   const lSmall = h('small');
   const fill = h('i');
   const expand = h('button', { type: 'button', class: 'expand' }, icon('down', 12));
-  // chip da live (estilo "Tech stack"): ícone da plataforma, nome e estado
-  const chipIco = h('span', { class: `chip-ico ${PLATFORM_CLASS[live.platform] || ''}`.trim(), 'aria-hidden': 'true' }, platLogo(live.platform));
-  const chipName = h('span', { class: 'chip-name' });
-  const chipState = h('span', { class: 'chip-state' });
-  const chip = h('button', { type: 'button', class: 'chip', 'data-live': id }, chipIco, chipName, chipState);
-  let desc = '';
-  const showDesc = () => { R.chipDesc.textContent = desc; R.chipDesc.classList.add('on'); };
-  const hideDesc = () => { R.chipDesc.textContent = CHIP_HINT; R.chipDesc.classList.remove('on'); };
-  chip.addEventListener('pointerenter', showDesc);
-  chip.addEventListener('pointerleave', hideDesc);
-  chip.addEventListener('focus', showDesc);
-  chip.addEventListener('blur', hideDesc);
+  const sinal = h('span', { class: 'sig-pill' });
+  const pctTxt = h('small', { class: 'num' });
+  const lapis = h('button', { type: 'button', class: 'lapis lapis-sm', 'aria-haspopup': 'dialog', 'aria-expanded': 'false', title: 'Editar a meta desta live' }, icon('pencil', 12));
+  lapis.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    const s = setById(cur.set_id);
+    if (s) abrirMeta(lapis, escoposMeta(s, id));
+  });
+  const mais = h('button', { type: 'button', class: 'btn btn-ghost btn-icon live-menu', 'aria-haspopup': 'menu', 'aria-expanded': 'false', text: '⋯' });
   const row = h('div', { class: 'live-row', 'data-live': id },
-    plat,
+    h('span', { class: 'live-lead' }, plat),
     h('div', { class: 'live-name' }, heading, title),
     h('span', { class: 'c-status' }, pill),
     h('span', { class: 'cell-num' }, vV, h('small', { text: 'espectadores' })),
-    h('span', { class: 'cell-num' }, lV, lSmall),
-    h('span', { class: 'c-share' }, h('span', { class: 'bar' }, fill)),
+    h('span', { class: 'cell-num c-likes' }, lV, lSmall, lapis),
+    h('span', { class: 'c-share' }, h('span', { class: 'bar' }, fill), pctTxt),
+    h('span', { class: 'c-sinal' }, sinal),
+    mais,
     expand);
 
   // ---- detalhe: links + configurações
@@ -337,8 +426,8 @@ function buildLive(live, set) {
     h('div', { class: 'detail-actions' }, delBtn, okEl, saveBtn),
     errEl);
   const detail = h('div', { class: 'live-detail' }, linksBox, cfgBox);
-  const col = collapse(h('div', { class: 'live-pane' }, row, detail), `det-${id}`);
-  col.bind(chip);
+  // a linha fica sempre visível; só o painel de links e configurações recolhe
+  const col = collapse(detail, `det-${id}`);
   col.bind(expand);
 
   function preview() {
@@ -357,14 +446,21 @@ function buildLive(live, set) {
   cfgBox.addEventListener('change', () => { dirty = true; preview(); });
   linksBox.addEventListener('input', () => { dirty = true; });
 
-  const item = h('div', { class: 'live-item', 'data-live': id }, col.root);
+  const item = h('div', { class: 'live-item', 'data-live': id, role: 'listitem' }, h('div', { class: 'live-pane' }, row, col.root));
   const toggle = () => {
     const open = !col.isOpen();
     col.set(open); // a altura anima de 0 até o conteúdo (e volta); aria-expanded dos gatilhos vem do collapse
-    chip.classList.toggle('open', open);
     row.classList.toggle('open', open);
   };
-  chip.addEventListener('click', toggle);
+  mais.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    abrirMenu(mais, [
+      ...liveEndpoints(id).map((ep) => ({ texto: `Copiar ${ep.label.toLowerCase()}`, acao: () => void copiarTexto(`${state.publicBase}${ep.path}`) })),
+      { texto: 'Aparência e configurações…', nota: 'cor, fonte, meta', acao: () => { if (!col.isOpen()) toggle(); item.scrollIntoView({ behavior: reduced() ? 'auto' : 'smooth', block: 'nearest' }); } },
+      { texto: 'Abrir na plataforma ↗', acao: () => { window.open(cur.url, '_blank', 'noopener'); } },
+      { texto: 'Remover live', perigo: true, acao: () => removerComDesfazer(id, liveName(cur), item) },
+    ]);
+  });
   expand.addEventListener('click', (ev) => { ev.stopPropagation(); toggle(); });
   row.addEventListener('click', (ev) => { if (!(/** @type {HTMLElement} */ (ev.target)).closest('button')) toggle(); });
 
@@ -391,14 +487,10 @@ function buildLive(live, set) {
     toast('Alterações salvas');
     void requestRefresh();
   });
-  armedButton(delBtn, 'Confirmar remoção', async () => {
-    const resp = await write('DELETE', `/api/admin/lives/${id}`, undefined, errEl);
-    if (resp) { toast('Live removida'); void requestRefresh(); }
-  });
+  delBtn.addEventListener('click', () => removerComDesfazer(id, liveName(cur), item));
 
   return {
     root: item,
-    chip,
     row,
     expand,
     open: () => { if (!col.isOpen()) toggle(); },
@@ -407,29 +499,34 @@ function buildLive(live, set) {
      * @param {number} index
      * @param {number} totalViewers
      * @param {boolean} animate
+     * @param {any} [sig] linha do resumo do monitor desta live (ou null)
      */
-    update(l, index, totalViewers, animate) {
+    update(l, index, totalViewers, animate, sig) {
       cur = l;
       const st = liveStats(l);
       const color = safeColor(l.color);
+      syncAvatar(plat, l.id, l.avatar_v); // D68: foto do canal ao lado do logo
       setTxt(heading, `${index + 1}. ${liveName(l)}`);
-      setTxt(chipName, liveName(l));
-      chipName.title = liveName(l);
-      setTxt(chipState, st ? (STATE_TEXT[st.status] || st.status) : 'aguardando');
-      chip.dataset.state = st ? String(st.status) : 'aguardando';
-      setAccent(chip, color);
-      setStyle(chip, { '--c': color });
-      desc = `${liveName(l)}: ${(st && !st.error_code && st.title) || (st && st.error_code ? 'com erro de leitura' : 'aguardando dados')} · ${st ? fmt(st.viewers) : '—'} espectadores · ${st && st.likes !== null ? `${fmt(st.likes)} likes` : 'sem likes'}`;
-      if (chip.matches(':hover, :focus')) showDesc();
+      row.dataset.state = st ? String(st.status) : 'aguardando';
+      mais.setAttribute('aria-label', `Ações da live ${liveName(l)}`);
+      // sinal (monitor): Bom mostra o bitrate; os outros estados aparecem com o nome
+      const e = sig && typeof sig.estado === 'string' ? sig.estado : null;
+      const bom = e === 'bom' && typeof sig.bitrate_kbps === 'number';
+      setTxt(sinal, bom ? fmtBitrate(sig.bitrate_kbps) : e ? (SINAL_TXT[e] || '—') : '—');
+      sinal.dataset.estado = e || 'sem';
+      row.classList.toggle('sig-alerta', e === 'atencao' || e === 'ruim' || e === 'sem_sinal');
       const detailText = st ? (st.error_code ? `Erro: ${/** @type {Record<string, string>} */ (ERROR_TEXTS)[st.error_code] || st.error_code}` : st.title) : 'Aguardando dados...';
       setTxt(title, detailText || '');
       title.title = detailText || '';
       setPill(pill, st ? st.status : null, st ? undefined : 'aguardando');
       setText(vV, st ? fmt(st.viewers) : '—', animate);
       setText(lV, st && st.likes !== null ? fmt(st.likes) : '—', animate);
-      setTxt(lSmall, st && st.likes !== null ? 'likes' : 'sem likes');
+      setTxt(lSmall, l.platform !== 'youtube' ? 'sem likes' : typeof l.goal === 'number' ? `meta ${fmt(l.goal)}` : st && st.likes !== null ? 'likes' : 'sem meta');
+      lapis.hidden = l.platform !== 'youtube';
+      lapis.setAttribute('aria-label', `Editar a meta de ${liveName(l)}`);
       const pct = totalViewers && st && st.viewers ? (st.viewers / totalViewers) * 100 : 0;
       fill.style.width = `${pct.toFixed(1)}%`;
+      setTxt(pctTxt, pct ? `${Math.round(pct)}%` : '');
       setStyle(fill, { background: color });
       expand.setAttribute('aria-label', `Abrir links e configurações de ${liveName(l)}`);
       goalIn.disabled = l.platform !== 'youtube';
@@ -460,10 +557,7 @@ export function render(first) {
     builtFor = set.id;
     items = new Map();
     R.list.replaceChildren();
-    R.chips.replaceChildren();
     chartKey = '';
-    donutKey = '';
-    linksKey = '';
   }
   const animate = first || changedSet;
   renderCrumbs(set);
@@ -480,34 +574,26 @@ export function render(first) {
   setTrend(R.tViewers, hist ? hist.change_15m_pct : null);
   setText(R.kLikes, tot.likes === null ? '—' : fmt(tot.likes), animate);
   setText(R.kGoal, typeof set.goal === 'number' ? `/ ${fmt(set.goal)}` : '', animate);
-  const pct = typeof set.goal === 'number' && tot.likes !== null ? Math.min(100, (tot.likes / set.goal) * 100) : 0;
-  const hasGoal = typeof set.goal === 'number';
-  R.ring.set(hasGoal ? pct : null, '#34D399', hasGoal ? `${Math.round(pct)}%` : '—');
-  setTxt(R.ringFoot, hasGoal ? (pct >= 100 ? 'meta batida' : `${fmtDec(pct)}% da meta`) : 'sem meta definida');
-  setText(R.kOn, String(tot.on), animate);
-  setText(R.kOnOf, `de ${tot.total}`, animate);
-  R.pills.replaceChildren(...lives.slice(0, 6).map((l) => {
-    const st = liveStats(l);
-    const p = statusPill(st ? st.status : null, PLATFORM_NAME[l.platform] || l.platform);
-    p.title = `${liveName(l)}: ${st ? st.status : 'aguardando'}`;
-    return p;
-  }));
-  const peak = hist ? hist.peak_today : null;
-  setText(R.kPeak, peak ? fmt(peak.viewers) : '—', animate);
-  const peakAt = peak ? toEpoch(peak.at) : null;
-  setTxt(R.peakFoot, peak && peakAt !== null ? `às ${hhmm(peakAt)} · espectadores somados` : 'sem dados hoje');
+  const hasGoal = typeof set.goal === 'number' && set.goal > 0;
+  const pct = hasGoal && tot.likes !== null ? Math.min(100, (tot.likes / set.goal) * 100) : 0;
+  R.goalBox.classList.toggle('none', !hasGoal);
+  R.goalVal.hidden = !hasGoal;
+  R.goalBar.hidden = !hasGoal;
+  if (hasGoal) {
+    R.goalFill.style.width = `${pct.toFixed(1)}%`;
+    R.goalBar.setAttribute('aria-valuenow', String(Math.round(pct)));
+    R.goalBar.dataset.pct = pct.toFixed(1);
+  }
+  setTxt(R.goalFoot, hasGoal ? (pct >= 100 ? 'meta batida · subir?' : `${fmtDec(pct)}% da meta`) : 'sem meta definida');
+  R.btnMeta.classList.toggle('pulso', hasGoal && pct >= 100);
 
   renderChart(animate);
 
-  // rosca
-  const dl = lives.map((l) => ({ name: liveName(l), color: safeColor(l.color), viewers: (liveStats(l) || {}).viewers || 0 }));
-  const dkey = JSON.stringify(dl);
-  if (dkey !== donutKey) {
-    donutKey = dkey;
-    donutChart(R.donut, R.shareList, dl, animate);
-  }
-
-  // lista de lives
+  // tabela única de lives (com o sinal de cada uma, quando o monitor está liberado)
+  const mon = hasFeature('monitor');
+  const resumo = mon ? resumoOf(set.id) : null;
+  /** @type {Map<number, any>} */
+  const sigs = new Map(resumo && Array.isArray(resumo.lives) ? resumo.lives.map((/** @type {any} */ x) => [x.live_id, x]) : []);
   const seen = new Set();
   lives.forEach((l, i) => {
     seen.add(l.id);
@@ -516,29 +602,54 @@ export function render(first) {
       it = buildLive(l, set);
       items.set(l.id, it);
     }
-    it.update(l, i, tot.viewers, animate);
+    it.update(l, i, tot.viewers, animate, sigs.get(l.id) || null);
+    it.root.hidden = pendentes.has(l.id); // removida, esperando o Desfazer
   });
   for (const [id, it] of items) {
-    if (!seen.has(id)) { it.root.remove(); it.chip.remove(); items.delete(id); }
+    if (!seen.has(id)) { it.root.remove(); items.delete(id); }
   }
-  const want = lives.map((l) => /** @type {LiveItem} */ (items.get(l.id)).root);
-  const have = [...R.list.children];
-  if (want.length !== have.length || want.some((n, i) => n !== have[i])) R.list.replaceChildren(...want);
-  const wantChips = lives.map((l) => /** @type {LiveItem} */ (items.get(l.id)).chip);
-  const haveChips = [...R.chips.children];
-  if (wantChips.length !== haveChips.length || wantChips.some((n, i) => n !== haveChips[i])) R.chips.replaceChildren(...wantChips);
-  R.empty.hidden = lives.length > 0;
-
-  // links do conjunto
-  const plataformas = [...new Set(lives.map((l) => l.platform))];
-  const lk = `${set.id}|${state.publicBase}|${[...plataformas].sort().join(',')}`;
-  if (lk !== linksKey) {
-    linksKey = lk;
-    R.links.replaceChildren(...setEndpoints(set.id, plataformas).map((ep) => linkItem(ep.label, `${state.publicBase}${ep.path}`, 'link-card', ep.icone === true)));
+  sincronizar(R.list, lives.map((l) => /** @type {LiveItem} */ (items.get(l.id)).root)); // (durante um arrasto os filhos ficam com o arrasto)
+  R.empty.hidden = lives.some((l) => !pendentes.has(l.id));
+  R.cardLives.classList.toggle('sem-sinal-col', !mon);
+  // número "Sinal" do topo
+  R.kpiSinal.hidden = !mon;
+  if (mon) {
+    // só contam as lives com medição (sem dados / inativa não dizem nada sobre a estabilidade)
+    const ls = (resumo && Array.isArray(resumo.lives) ? resumo.lives : [])
+      .filter((/** @type {any} */ x) => x && x.estado && x.estado !== 'sem_dados' && x.estado !== 'inativa');
+    const bons = ls.filter((/** @type {any} */ x) => x.estado === 'bom').length;
+    const ruins = ls.filter((/** @type {any} */ x) => ['atencao', 'ruim', 'sem_sinal'].includes(x.estado)).length;
+    setTxt(R.kSinal, ls.length ? `${bons} ${bons === 1 ? 'bom' : 'bons'}` : '—');
+    setTxt(R.kSinalSub, ruins ? `${ruins} ${ruins === 1 ? 'pede' : 'pedem'} atenção ›` : ls.length ? 'tudo estável ›' : 'sem medição ainda');
+    R.kpiSinal.classList.toggle('alerta', ruins > 0);
   }
 
-  renderChat(set);
+  // D63: sem o recurso 'monitor' somem as abas Bitrate/Latência (o gráfico volta ao Público), a coluna e o número do sinal
+  R.tabs.hidden = !mon;
+  if (!mon && tab !== 'publico') { tab = 'publico'; chartKey = ''; syncTab(); }
   applyFocus();
+}
+
+/**
+ * Remove a live com Desfazer (redesenho): ela some na hora e o DELETE só sai depois de 10 s, se ninguém desfizer.
+ * @param {number} id @param {string} nome @param {HTMLElement} item
+ */
+function removerComDesfazer(id, nome, item) {
+  if (pendentes.has(id)) return;
+  item.hidden = true;
+  const timer = window.setTimeout(async () => {
+    pendentes.delete(id);
+    const resp = await write('DELETE', `/api/admin/lives/${id}`, undefined, null);
+    if (!resp) { item.hidden = false; toast(`Não foi possível remover ${nome}.`); }
+    void requestRefresh();
+  }, REMOVER_MS);
+  pendentes.set(id, timer);
+  toastAcao(`${nome} removida`, 'Desfazer', () => {
+    clearTimeout(timer);
+    pendentes.delete(id);
+    item.hidden = false;
+    toast(`${nome} voltou`);
+  }, REMOVER_MS);
 }
 
 /** Conjuntos que o seletor oferece: os do próprio usuário, ou os do usuário cujos dados o mestre está vendo. */
@@ -566,7 +677,7 @@ function renderCrumbs(set) {
   sel.value = String(set.id);
   /** @type {(string | {text: string, go: () => void})[]} */
   const items = uid === null
-    ? [{ text: 'Conjuntos', go: () => navigateTo({ screen: 'conjuntos', setId: null, focus: null }) }]
+    ? [{ text: 'Início', go: () => navigateTo({ screen: 'visao', setId: null, focus: null }) }]
     : [
       { text: 'Mestre', go: () => navigateTo({ screen: 'mestre', setId: null, focus: null, seg: 'usuarios' }) },
       { text: owner ? (owner.display_name || owner.username) : 'Usuário', go: () => navigateTo({ screen: 'mestre', setId: null, focus: null, seg: 'dados', userId: uid }) },
@@ -586,8 +697,6 @@ function applyFocus() {
   if (r.focus && r.focus.live !== undefined) {
     const it = items.get(r.focus.live);
     if (it) { it.open(); it.root.scrollIntoView({ behavior, block: 'center' }); }
-  } else if (r.focus && r.focus.links) {
-    R.cardLinks.scrollIntoView({ behavior, block: 'start' });
   } else {
     window.scrollTo({ top: 0 });
   }
@@ -596,4 +705,30 @@ function applyFocus() {
 /** Para a navegação poder repetir o foco (o mesmo item clicado de novo). */
 export function resetFocus() {
   focusKey = '';
+}
+
+/** Aba Bitrate/Latência: números, legenda por live, texto de apoio e gráfico (mesmo período do seletor). @param {any} set */
+function renderSinal(set) {
+  if (!set) return;
+  /** @type {HTMLButtonElement} */ (R.range).value = String(state.range);
+  const v = R.sinalBox.update(set, /** @type {'bitrate' | 'latencia'} */ (tab));
+  setTxt(R.sigBig, v.big);
+  setTxt(R.sigBigLabel, v.bigLabel);
+  setTxt(R.sigSide, v.side);
+  setTxt(R.lineSub, v.sub);
+  setInfoTip(R.lineTip, v.sub);
+  R.tChart.hidden = true;
+  R.stopped.hidden = true;
+  const key = JSON.stringify(v.legend);
+  if (R.legendSig.dataset.key !== key) {
+    R.legendSig.dataset.key = key;
+    R.legendSig.replaceChildren(...v.legend.map((l) => {
+      const dot = h('i', { class: 'lg' });
+      setStyle(dot, { background: l.color });
+      // cada item é um botão de foco: destaca a live no gráfico e esmaece as outras (de novo = todas)
+      const b = h('button', { type: 'button', class: 'lg-foco', 'data-live': String(l.id), 'aria-pressed': String(l.foco), title: l.foco ? 'Mostrar todas as lives' : `Destacar ${l.name}` }, dot, l.name);
+      b.addEventListener('click', () => { setFoco(l.id); const s = setById(state.route.setId); if (s) renderSinal(s); });
+      return b;
+    }));
+  }
 }

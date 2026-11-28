@@ -19,7 +19,7 @@ import { infoTip, setInfoTip } from './infotip.js';
 import { openDanger, initDanger, resetDanger, clearMyData } from './danger.js';
 import { mountActivity, terminalCard, resetLog } from './parts.js';
 import { setList, fetchSparks } from './setcard.js';
-import { state, subsNow } from './store.js';
+import { state, subsNow, FEATURES } from './store.js';
 import {
   DASH, fmt, inheritNumbers, relTime, setText, toEpoch,
 } from './util.js';
@@ -131,6 +131,7 @@ export function initMestre() {
 
   R.count = h('span', { class: 'count', id: 'usersCount' });
   R.users = h('div', { class: 'user-cards', id: 'userCards' });
+  R.defaults = h('p', { class: 'defaults', id: 'defaultFeatures', hidden: true });
   R.actFilter = dropdown({ id: 'actFilter', label: 'Filtrar por usuário', className: 'select', options: [{ value: '', text: 'Todos os usuários' }], value: '' }).el;
   R.actFilter.addEventListener('change', () => { state.master.filter = /** @type {HTMLButtonElement} */ (R.actFilter).value; actSig = ''; renderActivity(false); });
   R.actBox = h('div', { class: 'term-box tall', id: 'logAtividade' });
@@ -144,7 +145,7 @@ export function initMestre() {
   R.usersEmpty = h('p', { class: 'empty m-empty', hidden: true, text: 'Nenhum usuário ainda. Use "Novo usuário" para criar o primeiro.' });
   R.segUsers = h('div', { class: 'seg-body', id: 'segUsuarios' },
     h('div', { class: 'm-sec-h' }, h('h2', { text: 'Usuários' }), R.count, h('span', { class: 'rule' })),
-    R.usersEmpty, R.users);
+    R.defaults, R.usersEmpty, R.users);
   R.segUso = h('div', { class: 'seg-body', id: 'segUso' }, R.usage);
   byId('scr-mestre').replaceChildren(R.head, R.tabs, R.segUsers, R.act, R.segUso, R.data);
   initDialogs();
@@ -279,6 +280,68 @@ function counterPill(st, has) {
 }
 
 /**
+ * Bloco "Funcionalidades" do cartão (D63): uma chave (role=switch) por recurso, com a descrição curta. Salva ao clicar; o
+ * Telegram fica desabilitado enquanto o Monitor de sinal está desligado (e desligar o Monitor desliga os dois). O mestre
+ * não tem chaves: ele sempre tem tudo.
+ * @param {any} u
+ * @returns {HTMLElement}
+ */
+function featuresBlock(u) {
+  const f = u.features && typeof u.features === 'object' ? u.features : {};
+  const err = h('p', { class: 'msg err', role: 'alert', hidden: true });
+  const box = h('div', { class: 'u-feats', role: 'group', 'aria-label': `Funcionalidades de ${u.username}`, 'data-feats': u.id },
+    h('p', { class: 'u-feats-h', text: 'Funcionalidades' }));
+  for (const [key, label, desc] of FEATURES) {
+    const on = !!f[key];
+    const needMonitor = key === 'telegram' && !f.monitor;
+    const descId = `feat-${u.id}-${key}`;
+    const sw = /** @type {HTMLButtonElement} */ (h('button', {
+      type: 'button', class: 'chat-switch', role: 'switch', 'aria-checked': String(on), 'aria-label': `${label} para ${u.username}`,
+      'aria-describedby': descId, 'data-feat': key,
+    }));
+    sw.disabled = needMonitor;
+    sw.addEventListener('click', () => void saveFeature(u, key, label, sw, err));
+    box.appendChild(h('div', { class: 'feat-row', 'data-feat-row': key },
+      h('div', { class: 'feat-txt' },
+        h('b', { text: label }),
+        h('small', { id: descId, text: needMonitor ? 'Ligue o Monitor de sinal primeiro.' : desc })),
+      sw));
+  }
+  box.appendChild(err);
+  return box;
+}
+
+/**
+ * Liga ou desliga UMA funcionalidade da conta e atualiza a tela; em erro desfaz a chave e mostra o motivo.
+ * @param {any} u @param {string} key @param {string} label @param {HTMLButtonElement} sw @param {HTMLElement} err
+ */
+async function saveFeature(u, key, label, sw, err) {
+  const next = sw.getAttribute('aria-checked') !== 'true';
+  sw.disabled = true;
+  sw.setAttribute('aria-busy', 'true');
+  sw.setAttribute('aria-checked', String(next));
+  const resp = await write('PUT', `/api/admin/master/users/${u.id}/features`, { [key]: next }, err);
+  sw.removeAttribute('aria-busy');
+  if (!resp) {
+    sw.setAttribute('aria-checked', String(!next)); // não gravou: a chave volta ao que o servidor tem
+    sw.disabled = key === 'telegram' && !(u.features && u.features.monitor);
+    return;
+  }
+  toast(`${label} ${next ? 'ligado' : 'desligado'} para @${u.username}`);
+  await requestRefresh();
+}
+
+/** Mostra, acima dos cartões, o que uma conta NOVA recebe (padrão do servidor). */
+function renderDefaults() {
+  const d = state.master.defaults;
+  if (!d) { R.defaults.hidden = true; return; }
+  R.defaults.hidden = false;
+  R.defaults.replaceChildren(
+    h('span', { class: 'defaults-h', text: 'Novos usuários começam com:' }),
+    ...FEATURES.map(([key, label]) => h('span', { class: `chip ${d[key] ? 'on' : 'off'}`, 'data-default': key, text: `${label}: ${d[key] ? 'ligado' : 'desligado'}` })));
+}
+
+/**
  * Cartão de um usuário: quem é, se está ativo, o último acesso, o uso de conjuntos, lives e contador (barra e "2 de 5"),
  * as ações do dia a dia à vista e as perigosas dentro de "Mais ações". O mestre vê o próprio cartão com "Limpar meus dados".
  * @param {any} u
@@ -373,6 +436,7 @@ function userCard(u, animate) {
     h('p', { class: 'count u-mini num' },
       `${fmt(usage.reads_per_min || 0)} leituras/min · ${fmt(usage.samples || 0)} amostras · `,
       h('span', { 'data-static': '', text: `${bytes(usage.approx_bytes)} de espaço` })),
+    isMaster ? null : featuresBlock(u),
     main,
     more);
   return el;
@@ -383,6 +447,7 @@ function renderUsers(first) {
   const users = state.master.users;
   R.count.textContent = users ? `${users.length} ${users.length === 1 ? 'conta' : 'contas'}` : 'Carregando…';
   if (!users) return;
+  renderDefaults();
   R.usersEmpty.hidden = users.length > 0;
   const sig = JSON.stringify(users);
   if (!first && sig === usersSig) return;
@@ -481,6 +546,7 @@ function renderData(first) {
     const box = h('div', { class: 'set-cards bento', id: 'dadosSets' });
     dataList = setList(box, {
       empty: 'Este usuário ainda não tem conjuntos.',
+      menu: false,
       onOpen: (id) => go({ screen: 'conjunto', setId: id, focus: null, userId: state.route.userId ?? null }),
     });
     R.dataBox = box;
@@ -508,6 +574,8 @@ export function resetMestre() {
     R.data.replaceChildren();
     R.crumbsBox.replaceChildren();
     R.count.textContent = '';
+    R.defaults.replaceChildren();
+    R.defaults.hidden = true;
   }
   resetMestreDialogs();
 }
@@ -519,6 +587,7 @@ export async function fetchExtra() {
   if (seg === 'usuarios') {
     const resp = await api('GET', '/api/admin/master/users');
     if (resp.ok && resp.data && Array.isArray(resp.data.users)) state.master.users = resp.data.users;
+    if (resp.ok && resp.data && resp.data.default_features && typeof resp.data.default_features === 'object') state.master.defaults = resp.data.default_features;
     return [resp];
   }
   if (seg === 'atividade') {

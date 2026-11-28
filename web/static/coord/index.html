@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex, nofollow">
+<title>Coordenação · LiveStats</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/coord/coord.css">
+<script type="module" src="/coord/coord.js"></script>
+</head>
+<body>
+<main id="app" class="app" aria-busy="true">
+  <header class="topo">
+    <span class="marca">LiveStats · <b id="nomeConjunto">Coordenação</b></span>
+    <span class="selo" id="seloAoVivo" hidden><i></i><span id="seloTxt">ao vivo</span></span>
+  </header>
+
+  <section id="carregando" class="aviso"><span class="roda" aria-hidden="true"></span>Abrindo o link…</section>
+
+  <section id="invalido" class="aviso erro" hidden>
+    <h1>Este link não vale mais</h1>
+    <p>Ele foi cancelado, passou da validade ou está incompleto. Peça um link novo para quem organiza a transmissão.</p>
+  </section>
+
+  <section id="painel" hidden>
+    <div class="qual" id="qual" role="group" aria-label="Qual overlay"></div>
+    <div class="coord">
+      <div class="col-prev">
+        <div class="palco cena" id="palco">
+          <div class="etq"><span id="estado" class="ar">No ar</span></div>
+          <div id="bloco" class="ov">
+            <div id="contagem" role="img" aria-label=""></div>
+            <div id="barra" hidden><div id="barra-preenchimento"></div></div>
+          </div>
+          <button type="button" class="mini" id="btnFundo">Fundo: cena</button>
+        </div>
+        <div class="agora">
+          <div><small>Likes agora</small><b id="agLikes">—</b></div>
+          <div><small id="agFaltamRot">Faltam</small><b id="agFaltam">—</b></div>
+          <div><small>Ritmo</small><b id="agRitmo">—</b></div>
+        </div>
+      </div>
+
+      <form class="ctrl" id="form" novalidate>
+        <div class="grp" id="grpMeta">
+          <label for="inMeta">Meta de likes</label>
+          <div class="campo">
+            <button type="button" class="passo" data-passo="-1000" aria-label="Menos 1.000">−</button>
+            <input id="inMeta" type="text" inputmode="numeric" autocomplete="off" placeholder="Sem meta">
+            <button type="button" class="passo" data-passo="1000" aria-label="Mais 1.000">+</button>
+          </div>
+          <div class="chips">
+            <button type="button" data-soma="5000">+5 mil</button>
+            <button type="button" data-soma="10000">+10 mil</button>
+            <button type="button" data-prox>Próxima redonda</button>
+            <button type="button" data-sem>Sem meta</button>
+          </div>
+        </div>
+        <p class="nota" id="notaViews" hidden>Os espectadores usam a mesma cor do número e a mesma fonte dos likes do conjunto.</p>
+        <div class="grp" id="grpBarra" hidden>
+          <span>Cor da barra</span>
+          <div class="cores" id="coresBarra"></div>
+        </div>
+        <div class="grp" id="grpTexto" hidden>
+          <span>Cor do número</span>
+          <div class="cores" id="coresTexto"></div>
+        </div>
+        <div class="grp" id="grpFonte" hidden>
+          <label for="inFonte">Fonte do número</label>
+          <select id="inFonte"></select>
+        </div>
+        <p class="msg" id="msg" role="alert" hidden></p>
+        <div class="aplicar">
+          <span class="st" id="st">Tudo igual ao que está no ar.</span>
+          <div class="acoes">
+            <button type="button" class="btn" id="btnDescartar" disabled>Descartar</button>
+            <button type="submit" class="btn ok" id="btnAplicar" disabled>Aplicar no ar</button>
+          </div>
+        </div>
+      </form>
+    </div>
+    <p class="rodape" id="validade"></p>
+  </section>
+</main>
+<div class="toast" id="toast" role="status" hidden></div>
+</body>
+</html>

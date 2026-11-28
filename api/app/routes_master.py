@@ -13,13 +13,13 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query
 
-from . import audit, db
+from . import audit, db, features
 from . import counter as counters
 from .auth import Ctx, generate_temp_password
 from .clock import iso_seconds
 from .deps import AppState, ValidationFailed, get_state, parse_json, read_body, require_csrf, require_master, validate_body
 from .routes_admin import read_sets
-from .schemas import ConfirmBody, UserCreate, UserUpdate
+from .schemas import ConfirmBody, FeaturesUpdate, UserCreate, UserUpdate
 from .users import USER_COLUMNS, purge_owner_data
 
 log = logging.getLogger("livestats.api")
@@ -88,6 +88,7 @@ def _user_item(conn: sqlite3.Connection, row: sqlite3.Row, must_change: bool, st
         "role": row["role"],
         "status": row["status"],
         "has_counter": bool(row["has_counter"]),
+        "features": features.from_row(row, row["role"] == "master"),  # D63: efetivas (mestre = tudo)
         "max_sets": row["max_sets"],
         "max_lives": row["max_lives"],
         "must_change_password": must_change,
@@ -119,7 +120,10 @@ def list_users(state: AppState = Depends(get_state)) -> dict[str, Any]:
     flags = state.auth.must_change_map()
     with db.connection(db.open_shared, state.settings.db_path) as conn:
         rows = conn.execute(f"SELECT {USER_COLUMNS} FROM users ORDER BY id").fetchall()  # noqa: S608 (constante)
-        return {"users": [_user_item(conn, row, flags.get(row["id"], False), state) for row in rows]}
+        return {
+            "users": [_user_item(conn, row, flags.get(row["id"], False), state) for row in rows],
+            "default_features": dict(features.DEFAULT_FEATURES),  # D63: o que uma conta NOVA recebe
+        }
 
 
 @router.post("/users", status_code=201)
@@ -135,9 +139,12 @@ def create_user(
             if conn.execute("SELECT 1 FROM users WHERE username = ?", (body.username,)).fetchone() is not None:
                 raise HTTPException(status_code=409, detail="Já existe um usuário com esse nome")
             cur = conn.execute(
-                "INSERT INTO users (username, display_name, role, status, has_counter, max_sets, max_lives, created_at) "
-                "VALUES (?, ?, 'user', 'active', ?, ?, ?, ?)",
-                (body.username, body.display_name, 1 if body.has_counter else 0, body.max_sets, body.max_lives, now),
+                "INSERT INTO users (username, display_name, role, status, has_counter, max_sets, max_lives, created_at,"
+                " feat_chat, feat_monitor, feat_telegram) VALUES (?, ?, 'user', 'active', ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    body.username, body.display_name, 1 if body.has_counter else 0, body.max_sets, body.max_lives, now,
+                    *(int(features.DEFAULT_FEATURES[k]) for k in ("chat", "monitor", "telegram")),  # D63: padrao so o basico
+                ),
             )
             new_id = int(cur.lastrowid)
             conn.execute("INSERT INTO counters (owner_id, created_at) VALUES (?, ?)", (new_id, now))  # nasce vazio, sem cookies (D51)
@@ -178,6 +185,40 @@ def update_user(
                 audit.record(conn, now, ctx.user.id, ctx.user.username, "user_updated", before["username"], ", ".join(others))
         if "status" in sent and body.status == "suspended":
             state.auth.drop_sessions(user_id)  # alem da checagem a cada requisicao: a sessao some do banco
+        updated = _user_item(conn, _row(conn, user_id), _must_change(state, user_id), state)
+    return {"ok": True, "user": updated}
+
+
+@router.put("/users/{user_id}/features")
+def update_features(
+    user_id: int = Path(ge=1, le=_ID_MAX),
+    ctx: Ctx = Depends(require_csrf),
+    raw: bytes = Depends(read_body),
+    state: AppState = Depends(get_state),
+) -> dict[str, Any]:
+    """D63: liga/desliga funcionalidades de UMA conta. Nao apaga dados. Mestre como alvo = 422; telegram sem monitor = 422."""
+    body = validate_body(FeaturesUpdate, parse_json(raw))
+    with db.connection(db.open_shared, state.settings.db_path) as conn:
+        with db.transaction(conn, immediate=True):
+            target = _row(conn, user_id)
+            if target["role"] == "master":
+                raise _field_error("user_id", "As funcionalidades do mestre não são editáveis (ele sempre tem tudo)")
+            before = features.from_row(target, False)
+            after = {**before, **{k: getattr(body, k) for k in body.model_fields_set}}
+            if "monitor" in body.model_fields_set and not after["monitor"] and "telegram" not in body.model_fields_set:
+                after["telegram"] = False  # desligar o monitor desliga o telegram junto
+            if after["telegram"] and not after["monitor"]:
+                raise _field_error("telegram", "Ligue o Monitor de sinal antes de ligar os Alertas por Telegram", "dependency")
+            changed = [k for k in features.FEATURES if after[k] != before[k]]
+            if changed:
+                conn.execute(
+                    "UPDATE users SET has_counter = ?, feat_chat = ?, feat_monitor = ?, feat_telegram = ? WHERE id = ?",
+                    (int(after["contador"]), int(after["chat"]), int(after["monitor"]), int(after["telegram"]), user_id),
+                )
+                audit.record(
+                    conn, state.clock.now(), ctx.user.id, ctx.user.username, "user_features_changed", target["username"],
+                    ", ".join(f"{k}={'ligado' if after[k] else 'desligado'}" for k in changed),
+                )
         updated = _user_item(conn, _row(conn, user_id), _must_change(state, user_id), state)
     return {"ok": True, "user": updated}
 

@@ -99,6 +99,7 @@ def memory_block(
         ("worker-lives", from_heartbeat("lives")),
         ("worker-inscritos", from_heartbeat("inscritos")),
         ("worker-chat", from_heartbeat("chat")),  # D57
+        ("worker-monitor", from_heartbeat("monitor")),  # D61
         ("web", None),
     ]
     return {

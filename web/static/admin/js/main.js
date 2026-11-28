@@ -10,13 +10,13 @@ import {
   byId, inputById, buttonById, setVisible, showMessage, clearMessage,
 } from './dom.js';
 import { loadFonts, resetFonts } from './fonts.js';
+import { verificarAvisos } from './avisos.js';
 import { setNetHooks, isPasswordRequired } from './net.js';
 import {
-  state, resetState, setById, isMaster,
+  state, resetState, setById, isMaster, hasFeature, counterNeverConfigured,
 } from './store.js';
 import {
-  initNav, setNavHandler, setLogoutHandler, renderChip, renderAccount, showScreen, resetNav, syncNav, allowed,
-} from './nav.js';
+  initNav, setNavHandler, setLogoutHandler, renderChip, renderAccount, showScreen, resetNav, syncNav, allowed, blockedFeature, SET_SCREENS, renderFresco } from './nav.js';
 import { initDialogs, resetDialogs } from './dialogs.js';
 import { clearToast, toast } from './ui.js';
 import { syncClock } from './util.js';
@@ -24,20 +24,25 @@ import {
   routeFromLocation, pathOf, writePath, currentRoute, DEFAULT_PATH,
 } from './rotas.js';
 import { initGlow } from './glow.js';
+import { setOrdemHooks } from './ordem.js';
 import * as visao from './visao.js';
-import * as conjuntos from './conjuntos.js';
 import * as conjunto from './conjunto.js';
+import * as monitor from './monitor.js';
+import * as alertas from './alertas.js';
+import * as chat from './conjchat.js';
+import * as links from './conjlinks.js';
 import * as inscritos from './inscritos.js';
 import * as conta from './conta.js';
 import * as saude from './saude.js';
 import * as mestre from './mestre.js';
+import * as bloqueado from './bloqueado.js';
 
 const FAST_MS = 2000;
 const HEALTH_MS = 5000;
 const SLOW_MS = 10000;
 
 const views = {
-  visao, conjuntos, conjunto, inscritos, conta, saude, mestre,
+  visao, conjunto, monitor, alertas, chat, links, inscritos, conta, saude, mestre, bloqueado,
 };
 
 /** Avisos de falha ao atualizar: aparece o primeiro não vazio. */
@@ -93,13 +98,17 @@ function clearSession() {
   resetState();
   noticeStamp = 0;
   visao.resetVisao();
-  conjuntos.resetConjuntos();
   conjunto.resetConjunto();
+  monitor.resetMonitor();
+  alertas.resetAlertas();
+  chat.resetChatTela();
+  links.resetLinks();
   inscritos.resetInscritos();
   conta.resetConta();
   conta.resetPasswordView();
   saude.resetSaude();
   mestre.resetMestre();
+  bloqueado.resetBloqueado();
   resetNav();
   resetDialogs();
   resetFonts();
@@ -185,7 +194,7 @@ function renderAuthAlert() {
   const rota = currentRoute();
   const here = rota === 'inicio' || rota === 'contador';
   // Trocando cookies/canal: o aviso antigo (cookies expirados etc.) ainda vale até a nova leitura; o cartão "Conectando" cuida disso.
-  const auth = state.counter && !inscritos.isConnecting() ? inscritos.authMessage(state.counter.auth_state) : '';
+  const auth = state.counter && !inscritos.isConnecting() && !counterNeverConfigured() ? inscritos.authMessage(state.counter.auth_state) : '';
   const msg = here ? (auth || counterProblem) : '';
   if (here) {
     const host = rota === 'inicio' ? byId('subsZoneBox') : byId('content');
@@ -202,6 +211,7 @@ function renderAuthAlert() {
 
 /** Redesenha a tela atual e o cabeçalho (só troca valores). */
 function renderAll() {
+  verificarAvisos();
   renderAuthAlert();
   views[state.route.screen].render(false);
   renderAccount();
@@ -212,7 +222,7 @@ function renderAll() {
 /** Para onde voltar quando o conjunto aberto some (apagado em outro lugar). @param {import('./store.js').Route} r @returns {import('./store.js').Route} */
 function fallbackRoute(r) {
   if (r.userId !== undefined && r.userId !== null && isMaster()) return { screen: 'mestre', setId: null, focus: null, seg: 'dados', userId: r.userId };
-  return { screen: 'conjuntos', setId: null, focus: null };
+  return { screen: 'visao', setId: null, focus: null };
 }
 
 /**
@@ -223,18 +233,20 @@ function fallbackRoute(r) {
  */
 function navigate(route, how = 'push') {
   let r = route;
+  if (/** @type {string} */ (r.screen) === 'conjuntos') r = { screen: 'visao', setId: null, focus: null }; // a lista de conjuntos é o Início
   if (!allowed(r.screen)) r = { screen: 'visao', setId: null, focus: null };
   if (r.screen === 'mestre') {
     r = { ...r, seg: r.seg || 'usuarios' };
     if (r.seg === 'dados' && (r.userId === undefined || r.userId === null)) r = { ...r, seg: 'usuarios' };
   }
-  if (r.screen === 'conjunto' && !setById(r.setId)) {
+  if (SET_SCREENS.includes(r.screen) && !setById(r.setId)) {
     r = fallbackRoute(r);
     if (!r.userId) toast('Conjunto não encontrado.');
     if (how === 'push') how = 'replace';
   }
   writePath(pathOf(r), how === 'push' ? 'push' : 'replace');
   conjunto.resetFocus();
+  if (blockedFeature(r)) r = { screen: 'bloqueado', setId: null, focus: null, blockedFrom: r }; // D63: o endereço fica o pedido
   showScreen(r);
   views[r.screen].render(true);
   renderAuthAlert();
@@ -242,6 +254,24 @@ function navigate(route, how = 'push') {
   syncNav();
   renderChip();
   void refreshAll();
+}
+
+/**
+ * D63: o mestre ligou ou desligou algo para esta conta com o painel aberto. Atualiza o usuário da sessão e, se mudou,
+ * redesenha as abas e abre/fecha a tela do recurso (um link direto bloqueado abre sozinho quando o recurso é liberado).
+ * @param {any} fresh `user` de GET /api/admin/session
+ */
+function applyFeatures(fresh) {
+  if (!state.user || !fresh || typeof fresh !== 'object' || !fresh.features) return;
+  const before = JSON.stringify(state.user.features || null);
+  if (before === JSON.stringify(fresh.features)) return;
+  state.user = { ...state.user, features: fresh.features, has_counter: fresh.has_counter !== false };
+  state.counterOff = !hasFeature('contador');
+  renderAccount();
+  const r = state.route;
+  const wanted = r.screen === 'bloqueado' && r.blockedFrom ? r.blockedFrom : r;
+  if (r.screen === 'bloqueado' || blockedFeature(wanted)) navigate(wanted, 'replace');
+  else renderAll();
 }
 
 /** @param {import('./api.js').ApiResponse} r @param {number} st */
@@ -268,7 +298,7 @@ function firstProblem(resps) {
 
 /** A tela do conjunto sumiu (apagado em outro lugar): volta à lista. */
 function ensureRoute() {
-  if (state.route.screen === 'conjunto' && !setById(state.route.setId)) {
+  if (SET_SCREENS.includes(state.route.screen) && !setById(state.route.setId)) {
     navigate(fallbackRoute(state.route), 'replace');
     return false;
   }
@@ -301,20 +331,23 @@ async function slowOnce() {
   let resps;
   try {
     const t0 = performance.now();
-    const wantCounter = !!state.user && (state.user.has_counter !== false || state.user.role === 'master');
-    const [sets, counter, status] = await Promise.all([
+    const wantCounter = !!state.user && (state.user.has_counter !== false || state.user.role === 'master') && hasFeature('contador');
+    const [sets, counter, status, session] = await Promise.all([
       api('GET', '/api/admin/sets'),
       wantCounter ? inscritos.fetchCounter() : Promise.resolve(null),
       isMaster() ? api('GET', '/api/admin/workers/status') : Promise.resolve(null),
+      isMaster() ? Promise.resolve(null) : api('GET', '/api/admin/session'), // D63: o mestre pode mudar as funcionalidades da conta com ela aberta
     ]);
     if (gen !== generation) return;
-    resps = [sets, counter, status].filter((x) => x !== null);
+    resps = [sets, counter, status, session].filter((x) => x !== null);
     if (!wantCounter) state.counterOff = true;
     if (authLost(resps)) return;
     if (status && status.status === 404) { denyMaster(); return; }
     applySets(sets, st);
     if (status) applyStatus(status, st);
+    if (session && session.ok && session.data) applyFeatures(session.data.user);
     state.apiOk = true;
+    state.lastOkAt = Date.now();
     if (route.screen === 'saude') state.apiMs = Math.round(performance.now() - t0);
     counterProblem = counter && !counter.ok && !(counter.status === 403 && counter.data && counter.data.code === 'counter_disabled')
       ? `Contador: ${errorText(counter, `HTTP ${counter.status}`)}` : '';
@@ -344,11 +377,11 @@ async function fastOnce() {
   /** @type {import('./api.js').ApiResponse[]} */
   let resps = [];
   try {
-    if (route.screen === 'visao' || route.screen === 'conjuntos') {
+    if (route.screen === 'visao') {
       const r = await api('GET', '/api/admin/sets');
       resps = [r];
       if (gen === generation) applySets(r, st);
-    } else if (route.screen === 'conjunto') {
+    } else if (route.screen === 'conjunto' || route.screen === 'chat' || route.screen === 'links') {
       const r = await api('GET', `/api/admin/sets/${route.setId}`);
       resps = [r];
       if (gen === generation && r.ok && r.data) {
@@ -358,11 +391,11 @@ async function fastOnce() {
         else if (state.foreign.has(one.id) && Array.isArray(one.lives)) state.foreign.set(one.id, one);
       }
     } else if (route.screen === 'inscritos') {
-      if (state.counterOff) return;
+      if (state.counterOff || !hasFeature('contador')) return;
       const r = await inscritos.fetchCounter();
       resps = [r];
-    } else if (route.screen === 'conta') {
-      return;
+    } else if (route.screen === 'conta' || route.screen === 'monitor' || route.screen === 'alertas' || route.screen === 'bloqueado') {
+      return; // o monitor e os alertas têm laço próprio; a tela de recurso não liberado não tem dados
     } else if (route.screen === 'mestre') {
       resps = await mestre.fetchExtra();
     } else {
@@ -382,7 +415,7 @@ async function fastOnce() {
   }
   if (gen !== generation) return;
   if (masterRouteDenied(resps)) return;
-  if (route.screen === 'conjunto' && resps[0] && resps[0].status === 404) {
+  if ((route.screen === 'conjunto' || route.screen === 'chat' || route.screen === 'links') && resps[0] && resps[0].status === 404) {
     state.foreign.delete(/** @type {number} */ (route.setId));
     void refreshAll(); // o conjunto pode ter sido apagado: a passada completa decide
     return;
@@ -400,6 +433,7 @@ function finishFast(gen, route, resps, st) {
   if (gen !== generation) return;
   if (authLost(resps)) return;
   state.apiOk = true;
+  state.lastOkAt = Date.now();
   setNotice(firstProblem(resps), st);
   if (route !== state.route) return;
   renderAll();
@@ -481,7 +515,7 @@ function enterPanel(session) {
   const start = async () => {
     if (gen !== generation) return;
     const first = routeFromLocation();
-    if (first.screen === 'conjunto') {
+    if (SET_SCREENS.includes(first.screen)) {
       // Link direto para um conjunto: a lista precisa estar carregada para validar o id.
       try {
         const sets = await api('GET', '/api/admin/sets');
@@ -580,11 +614,18 @@ async function afterPasswordChange() {
 
 function wire() {
   setNetHooks({ onUnauthorized, refresh: () => refreshAll(), onPasswordRequired: showPasswordView });
+  setOrdemHooks({ repintar: renderAll }); // D67: a ordem nova das lives vale na hora em toda a tela
   initGlow();
   conjunto.initConjunto();
   conjunto.setNavigator(navigate);
+  monitor.initMonitor();
+  monitor.setNavigator(navigate);
+  alertas.initAlertas();
+  alertas.setNavigator(navigate);
+  chat.initChatTela();
+  links.initLinks();
+  links.setNavigator(navigate);
   visao.initVisao();
-  conjuntos.initConjuntos();
   inscritos.initInscritos();
   conta.initConta();
   conta.wireConta({ onLogout: () => void onLogout() });
@@ -593,13 +634,14 @@ function wire() {
   saude.initSaude();
   mestre.initMestre();
   mestre.setMestreNavigator(navigate);
+  bloqueado.initBloqueado();
+  bloqueado.setHomeHandler(() => navigate({ screen: 'visao', setId: null, focus: null }));
   setNavHandler(navigate);
   setLogoutHandler(() => void onLogout());
   initNav();
   initDialogs(navigate);
   const open = (/** @type {number} */ id) => navigate({ screen: 'conjunto', setId: id, focus: null, userId: null });
   visao.setOpenHandler(open);
-  conjuntos.setOpenHandler(open);
   byId('loginForm').addEventListener('submit', (ev) => void onLoginSubmit(ev));
   window.addEventListener('popstate', () => {
     if (!state.user || byId('panelView').hidden) return;
@@ -609,3 +651,5 @@ function wire() {
 
 wire();
 void boot();
+
+window.setInterval(renderFresco, 1000);

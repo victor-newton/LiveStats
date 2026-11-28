@@ -11,9 +11,39 @@ Estatísticas de lives do **YouTube**, da **Twitch** e do **Kick** reunidas em c
 - **JSON e overlays:** endereços prontos de likes, meta e espectadores, com a cor e a fonte que você escolher.
 - **Chat unificado:** o chat das lives do YouTube, da Twitch e do Kick num overlay só, com 11 temas. Nenhuma mensagem é guardada.
 - **Contador de inscritos:** o número de inscritos do seu canal do YouTube, em JSON e num overlay animado.
+- **Meta de likes na mão:** um lápis ao lado dos likes troca a meta em dois toques, com atalhos (+5 mil, dobrar, próxima redonda) e Desfazer.
+- **Link da coordenação:** um link que você envia a quem coordena a transmissão: sem conta, a pessoa vê a prévia do overlay ao vivo e muda só a meta (e, se você liberar, cores e fonte) do seu conjunto.
+- **Monitor de sinal:** bitrate, latência e saúde de cada transmissão (o que o público recebe), com gráficos, eventos, limites de Atenção e Ruim que você ajusta e uma **tela cheia** com o gráfico de constância para deixar na régie.
+- **Alertas por Telegram:** um bot avisa quando o sinal piora e responde `/status`; cada conjunto tem o seu código, então um grupo só recebe os conjuntos ligados a ele.
+- **Painel feito para o celular e para o computador:** o Início lista os conjuntos (os ao vivo primeiro), cada conjunto tem abas fixas, sem rolagem lateral, e gráficos que no computador respondem ao mouse e no celular ao toque. Foto do canal ao lado do logo da plataforma e ordem das lives por arrastar e soltar.
+- **Ajuda dentro do painel:** a página `/tutorial` abre sem login, com índice por funcionalidade, telas reais e mini animações do passo a passo.
 - **Vários usuários:** o mestre cria as contas; cada pessoa vê só o que é seu.
 - **Painel de qualquer lugar (opcional):** pela rede local, pela VPN ou pela internet atrás do Nginx Proxy Manager.
 - **Seguro por padrão:** HTTPS, senha com hash, cookies cifrados e containers sem privilégios.
+
+## Conheça as telas
+
+Os prints usam dados de exemplo (canais e nomes fictícios).
+
+| | |
+|---|---|
+| ![Início](docs/imagens/visao-geral.png)<br>**Início:** os conjuntos ao vivo em cartões, do maior público para o menor, e o contador de inscritos. | ![Conjunto](docs/imagens/conjunto.png)<br>**Dentro de um conjunto:** quatro números, gráfico de público, bitrate e latência, e a tabela de lives com sinal. |
+| ![Meta de likes](docs/imagens/meta-lapis.png)<br>**Lápis da meta:** troca a meta de likes com atalhos e Desfazer. | ![Link da coordenação](docs/imagens/link-coordenacao.png)<br>**Link da coordenação:** o que a pessoa pode mudar, por quanto tempo e quem recebeu. |
+| ![Coordenação](docs/imagens/coordenacao.png)<br>**Tela da coordenação:** prévia do overlay ao vivo, rascunho e "Aplicar no ar". | ![Sinal em tela cheia](docs/imagens/sinal-tela-cheia.png)<br>**Sinal em tela cheia:** estado, bitrate, latência e constância de cada live. |
+| ![Sinal](docs/imagens/monitor.png)<br>**Sinal:** números, gráficos, eventos e limites. | ![Alertas por Telegram](docs/imagens/alertas-telegram.png)<br>**Alertas por Telegram:** código por conjunto, comandos e regras de aviso. |
+| ![Contador](docs/imagens/inscritos.png)<br>**Contador de inscritos:** cookies do Studio, canal e overlay. | ![Chat](docs/imagens/chat-conjunto.png)<br>**Chat unificado:** liga as lives e escolhe o tema. |
+
+**Overlays para o OBS e o vMix**
+
+![Overlay de likes](docs/imagens/overlay-likes.png)
+![Overlay de espectadores com ícone](docs/imagens/overlay-views-icone.png)
+![Overlay do contador](docs/imagens/overlay-contador.png)
+
+![Os temas do chat](docs/imagens/chat-temas.png)
+
+No celular:
+
+<img src="docs/imagens/celular-inicio.png" width="190" alt="Início no celular"> <img src="docs/imagens/celular-conjunto.png" width="190" alt="Conjunto no celular"> <img src="docs/imagens/celular-monitor.png" width="190" alt="Sinal no celular"> <img src="docs/imagens/celular-coordenacao.png" width="190" alt="Coordenação no celular">
 
 ## Início rápido
 
@@ -43,6 +73,7 @@ Estatísticas de lives do **YouTube**, da **Twitch** e do **Kick** reunidas em c
 | Atualizar, fazer backup ou voltar versão | [Manutenção](guia/manutencao.md) |
 | Resolver um erro | [Problemas comuns](guia/problemas-comuns.md) |
 | Entender como o LiveStats se protege | [Segurança](guia/seguranca.md) |
+| Ver o passo a passo com telas e animações, sem login | A página `/tutorial` do painel |
 
 ---
 

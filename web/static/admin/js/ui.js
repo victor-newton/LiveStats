@@ -27,6 +27,39 @@ export function toast(text) {
   toastTimer = window.setTimeout(() => { t.hidden = true; }, 2600);
 }
 
+/**
+ * Aviso com uma ação (ex.: "Live removida · Desfazer"). Fica `ms` milissegundos; tocar na ação some com o aviso e a executa.
+ * @param {string} text @param {string} rotulo @param {() => void} acao @param {number} [ms]
+ */
+export function toastAcao(text, rotulo, acao, ms = 10000) {
+  const t = document.getElementById('toast');
+  if (!t) return;
+  const b = h('button', { type: 'button', class: 'toast-acao', text: rotulo });
+  b.addEventListener('click', () => {
+    if (toastTimer !== null) clearTimeout(toastTimer);
+    toastTimer = null;
+    t.hidden = true;
+    acao();
+  });
+  t.replaceChildren(h('span', { text }), b);
+  t.hidden = false;
+  if (toastTimer !== null) clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => { t.hidden = true; }, ms);
+}
+
+/**
+ * Copia um endereço e avisa. Sem a Clipboard API, diz onde copiar à mão.
+ * @param {string} texto
+ */
+export async function copiarTexto(texto) {
+  try {
+    await navigator.clipboard.writeText(texto);
+    toast('Link copiado');
+  } catch (e) {
+    toast('Não deu para copiar aqui. Use a aba Links do conjunto.');
+  }
+}
+
 /** Descarta o aviso pendente (saída da sessão). */
 export function clearToast() {
   if (toastTimer !== null) clearTimeout(toastTimer);
@@ -151,6 +184,38 @@ export function platLogo(platform) {
  */
 export function platBadge(platform, extra = '') {
   return h('span', { class: `plat ${PLATFORM_CLASS[platform] || ''} ${extra}`.trim(), 'aria-hidden': 'true' }, platLogo(platform));
+}
+
+/** Fotos que o navegador não conseguiu carregar (`id:versão`): não se tenta de novo na mesma versão. */
+const AVATAR_FALHOU = new Set();
+
+/**
+ * Foto do canal (D68) num círculo pequeno logo DEPOIS de `anchor` (o selo da plataforma): `<img>` decorativa (alt vazio; o nome
+ * continua em texto ao lado), tamanho fixo, `loading=lazy`, sem arrasto nativo da imagem. Só existe quando a live tem foto
+ * (`version` = `avatar_v` da api); sem foto, ou com erro de carga, não fica nada (nem espaço vazio, nem imagem quebrada).
+ * A imagem vem do próprio LiveStats (`/api/admin/lives/{id}/avatar`): o navegador nunca fala com a plataforma. Idempotente.
+ * @param {Element} anchor
+ * @param {number | string} liveId
+ * @param {string | null | undefined} version
+ */
+export function syncAvatar(anchor, liveId, version) {
+  const next = anchor.nextElementSibling;
+  const img = next instanceof HTMLImageElement && next.classList.contains('live-avatar') ? next : null;
+  const chave = `${liveId}:${version}`;
+  if (!version || AVATAR_FALHOU.has(chave)) {
+    if (img) img.remove();
+    return;
+  }
+  const src = `/api/admin/lives/${encodeURIComponent(String(liveId))}/avatar?v=${encodeURIComponent(version)}`;
+  if (img) {
+    if (img.getAttribute('src') !== src) img.setAttribute('src', src);
+    return;
+  }
+  const nova = /** @type {HTMLImageElement} */ (h('img', {
+    class: 'live-avatar', src, alt: '', width: 30, height: 30, loading: 'lazy', decoding: 'async', draggable: 'false',
+  }));
+  nova.addEventListener('error', () => { AVATAR_FALHOU.add(`${liveId}:${version}`); nova.remove(); });
+  anchor.after(nova);
 }
 
 /**

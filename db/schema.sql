@@ -1,11 +1,11 @@
--- LiveStats - esquema SQLite COMPARTILHADO (versao 10)
+-- LiveStats - esquema SQLite COMPARTILHADO (versao 18)
 -- Contrato T1 (revisado no V0, correcao C1; versao 2 = D34/C10: slots ganha goal e color; versao 3 = D35/C11: tabela settings e slots ganha font e text_color; versao 4 = D37/C14: cookie_sets ganha source e renewed_from; versao 5 = D38/D40: sets/lives/channel_info no lugar de slots, live_stats por live, settings sem channel_id, worker_status com blocked/parse_error/not_found; versao 6 = D43/D44: historico, saude e eventos, e position das lives 1..n). Somente leitura para T2-T7: qualquer mudanca passa por nova versao do contrato.
 -- Arquivo: /data/livestats.db (modo WAL), no volume livestats-data, montado em api, worker-lives e worker-inscritos.
 -- Este arquivo NAO contem estado de admin: sessoes e tentativas de login ficam em outro banco
 -- (db/admin_schema.sql -> /admin-state/admin.db), em volume montado SOMENTE na api.
 -- Quem aplica este arquivo: SOMENTE o container api, na subida, de forma idempotente
 -- (CREATE ... IF NOT EXISTS / INSERT OR IGNORE). Bancos criados na versao 1 sao migrados pela api na subida
--- (api/app/db.py: ALTER TABLE so se a coluna faltar; schema_version 1/2/3 -> 4 -> 5 -> 6 -> 7 -> 8 (D48-D51: usuarios, donos, contador por usuario) -> 9 (D54: counters.channel_override) -> 10 (D57: chat unificado: lives.chat_enabled, set_chat e worker_status aceita 'chat'); slots com URL viram o conjunto Principal; settings e worker_status sao reconstruidas; nada se perde). Os workers esperam a tabela schema_meta existir
+-- (api/app/db.py: ALTER TABLE so se a coluna faltar; schema_version 1/2/3 -> 4 -> 5 -> 6 -> 7 -> 8 (D48-D51: usuarios, donos, contador por usuario) -> 9 (D54: counters.channel_override) -> 10 (D57: chat unificado: lives.chat_enabled, set_chat e worker_status aceita 'chat') -> 11 (D61: monitor de sinal: monitor_config/live/samples/events e worker_status aceita 'monitor') -> 12 (D62: alertas por Telegram: telegram_bot/links/codes/config/live_mute/state/outbox) -> 13 (D63: funcionalidades por usuario: users.feat_chat/feat_monitor/feat_telegram; quem ja existia fica com tudo ligado) -> 14 (D64: monitor_config.bitrate_warn_pct/latency_bad_s e telegram_config.on_warn/on_bad: limites de Atencao e Ruim num lugar so, e o Telegram escolhe so o que avisa) -> 15 (D65: monitor_live.renovada_em: quando o canal passou a medir uma live nova) -> 16 (D66: Telegram por CONJUNTO: telegram_links(chat_id, set_id) e telegram_codes.set_id; conversa privada vira uma ligacao por conjunto do dono, grupo e removido); slots com URL viram o conjunto Principal; settings e worker_status sao reconstruidas; nada se perde). Os workers esperam a tabela schema_meta existir
 -- e nunca criam nem alteram tabelas.
 -- Colunas e tabelas em ingles; os nomes dos campos do JSON publico (portugues) sao os de /inscritos.json.
 
@@ -22,7 +22,7 @@ CREATE TABLE IF NOT EXISTS schema_meta (
     value TEXT NOT NULL
 ) STRICT;
 
-INSERT OR IGNORE INTO schema_meta (key, value) VALUES ('schema_version', '10');
+INSERT OR IGNORE INTO schema_meta (key, value) VALUES ('schema_version', '18');
 
 ------------------------------------------------------------------------
 -- v8 (D48/D50/D51): usuarios, donos e contador por usuario. A SENHA nao fica aqui (admin.db, credentials).
@@ -39,9 +39,14 @@ CREATE TABLE IF NOT EXISTS users (
     max_lives    INTEGER NOT NULL DEFAULT 20 CHECK (max_lives BETWEEN 0 AND 10000),
     created_at   INTEGER NOT NULL,
     last_login_at INTEGER,
-    last_seen_at  INTEGER
+    last_seen_at  INTEGER,
+    -- v13 (D63): funcionalidades por usuario ('contador' continua sendo has_counter). Padrao de quem nasce DEPOIS = so o basico (desligado);
+    -- a migracao v12 -> v13 liga as tres para todos os que ja existiam. O mestre ignora as chaves (sempre tem tudo).
+    feat_chat     INTEGER NOT NULL DEFAULT 0 CHECK (feat_chat IN (0, 1)),
+    feat_monitor  INTEGER NOT NULL DEFAULT 0 CHECK (feat_monitor IN (0, 1)),
+    feat_telegram INTEGER NOT NULL DEFAULT 0 CHECK (feat_telegram IN (0, 1))
 ) STRICT;
-INSERT OR IGNORE INTO users (id, username, role, created_at) VALUES (1, 'admin', 'master', 0);
+INSERT OR IGNORE INTO users (id, username, role, feat_chat, feat_monitor, feat_telegram, created_at) VALUES (1, 'admin', 'master', 1, 1, 1, 0);
 
 CREATE TABLE IF NOT EXISTS counters (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -125,10 +130,27 @@ CREATE TABLE IF NOT EXISTS lives (
     created_at TEXT    NOT NULL
         CHECK (created_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T*Z'),
     -- v10 (D57): interruptor "entra no chat" da live (a migracao faz ADD COLUMN idempotente)
-    chat_enabled INTEGER NOT NULL DEFAULT 0 CHECK (chat_enabled IN (0, 1))
+    chat_enabled INTEGER NOT NULL DEFAULT 0 CHECK (chat_enabled IN (0, 1)),
+    -- v17 (D67): ordem das lives SO no painel (0..n-1 por conjunto). JSON publico, overlays e workers seguem a ordem de criacao (id).
+    ui_pos INTEGER NOT NULL DEFAULT 0
 ) STRICT;
 CREATE INDEX IF NOT EXISTS lives_set_idx ON lives(set_id, position);
 CREATE INDEX IF NOT EXISTS sets_owner_idx ON sets(owner_id, position);
+
+------------------------------------------------------------------------
+-- v18 (D68): foto (avatar) do canal de cada live, para os cartoes do painel. Escrita SOMENTE pelo worker-lives, que busca a
+-- imagem (allowlist de CDNs, https, <= 64 KiB, tipo e bytes magicos conferidos) e guarda uma copia pequena; a api so LE e serve a
+-- imagem em GET /api/admin/lives/{id}/avatar. Chave = o que identifica o canal da live (plataforma + referencia).
+------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS channel_avatar (
+    platform   TEXT    NOT NULL CHECK (platform IN ('youtube', 'twitch', 'kick')),
+    ref        TEXT    NOT NULL CHECK (length(ref) BETWEEN 1 AND 100),
+    mime       TEXT    NOT NULL CHECK (mime IN ('image/jpeg', 'image/png', 'image/webp')),
+    bytes      BLOB    NOT NULL CHECK (length(bytes) BETWEEN 1 AND 65536),
+    sha256     TEXT    NOT NULL CHECK (length(sha256) = 64),
+    fetched_at INTEGER NOT NULL,
+    PRIMARY KEY (platform, ref)
+) STRICT;
 
 ------------------------------------------------------------------------
 -- Configuracoes do painel (v3, D35; v5 sem channel_id): chave/valor com chaves de lista fechada.
@@ -210,7 +232,7 @@ CREATE TABLE IF NOT EXISTS cookie_sets (
 -- last_error_code e um enum fechado; last_error_message e curto e NAO pode conter segredos.
 ------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS worker_status (
-    worker               TEXT PRIMARY KEY CHECK (worker IN ('lives', 'inscritos', 'chat')),
+    worker               TEXT PRIMARY KEY CHECK (worker IN ('lives', 'inscritos', 'chat', 'monitor')),
     state                TEXT NOT NULL CHECK (state IN ('starting', 'ok', 'degraded', 'error', 'stopped')),
     last_heartbeat_at    INTEGER NOT NULL,               -- epoch (s, UTC)
     last_success_at      INTEGER,
@@ -312,3 +334,143 @@ CREATE TABLE IF NOT EXISTS events (
     live_id INTEGER
 ) STRICT;
 CREATE INDEX IF NOT EXISTS events_at_idx ON events(at);
+
+------------------------------------------------------------------------
+-- v11 (D61): monitor de sinal das lives (worker-monitor). Mede o HLS publico de cada live ao vivo, sem decodificar video.
+-- Estados: bom | atencao | ruim | sem_sinal | sem_dados (nao foi possivel medir; diferente de sem_sinal).
+-- monitor_config : limiares por conjunto (escrita so pela api; sem linha = padroes: Ruim abaixo de 60 % e Atencao abaixo de 80 % do bitrate; Atencao acima de 10 s e Ruim acima de 20 s de latencia; sem sinal 8 s; confirmar 10 s).
+-- monitor_live   : estado atual de cada live monitorada (UPSERT pelo worker; a linha some quando a live deixa de estar ao_vivo).
+-- monitor_samples: uma amostra a cada ~15 s por live (ts em epoch s UTC); retencao MONITOR_RETENTION_DAYS (padrao 7 dias).
+-- monitor_events : so TRANSICOES de estado (tipo = estado novo); mesma retencao e no maximo 1000 por live.
+-- Nada aqui guarda URL assinada nem token.
+------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS monitor_config (
+    set_id         INTEGER PRIMARY KEY REFERENCES sets(id) ON DELETE CASCADE,
+    bitrate_pct    INTEGER NOT NULL DEFAULT 60 CHECK (bitrate_pct BETWEEN 10 AND 100),
+    latency_s      INTEGER NOT NULL DEFAULT 10 CHECK (latency_s BETWEEN 1 AND 120),
+    no_signal_s    INTEGER NOT NULL DEFAULT 8 CHECK (no_signal_s BETWEEN 2 AND 120),
+    confirm_s      INTEGER NOT NULL DEFAULT 10 CHECK (confirm_s BETWEEN 0 AND 120),
+    updated_at     INTEGER NOT NULL,
+    bitrate_warn_pct INTEGER NOT NULL DEFAULT 80 CHECK (bitrate_warn_pct BETWEEN 10 AND 100),
+    latency_bad_s  INTEGER NOT NULL DEFAULT 20 CHECK (latency_bad_s BETWEEN 1 AND 240)
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS monitor_live (
+    live_id          INTEGER PRIMARY KEY REFERENCES lives(id) ON DELETE CASCADE,
+    estado           TEXT    NOT NULL CHECK (estado IN ('bom', 'atencao', 'ruim', 'sem_sinal', 'sem_dados')),
+    bitrate_kbps     INTEGER CHECK (bitrate_kbps IS NULL OR bitrate_kbps >= 0),         -- ultima medida (1 segmento)
+    bitrate_avg_kbps INTEGER CHECK (bitrate_avg_kbps IS NULL OR bitrate_avg_kbps >= 0), -- media movel dos ultimos 4 trechos
+    nominal_kbps     INTEGER CHECK (nominal_kbps IS NULL OR nominal_kbps >= 0),         -- teto de referencia (BANDWIDTH da variante)
+    latency_s        REAL,
+    fps              REAL,
+    res              TEXT CHECK (res IS NULL OR length(res) <= 20),
+    detalhe          TEXT NOT NULL DEFAULT '' CHECK (length(detalhe) <= 200),
+    updated_at       INTEGER NOT NULL,
+    renovada_em      INTEGER                                                            -- D65: quando o canal passou a medir uma live nova (NULL = nunca)
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS monitor_samples (
+    live_id      INTEGER NOT NULL REFERENCES lives(id) ON DELETE CASCADE,
+    ts           INTEGER NOT NULL,
+    bitrate_kbps INTEGER CHECK (bitrate_kbps IS NULL OR bitrate_kbps >= 0),   -- suavizado (media dos ultimos 4 trechos)
+    latency_s    REAL,
+    fps          REAL,
+    res          TEXT CHECK (res IS NULL OR length(res) <= 20),
+    estado       TEXT NOT NULL CHECK (estado IN ('bom', 'atencao', 'ruim', 'sem_sinal', 'sem_dados')),
+    PRIMARY KEY (live_id, ts)
+) STRICT, WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS monitor_events (
+    id      INTEGER PRIMARY KEY AUTOINCREMENT,
+    live_id INTEGER NOT NULL REFERENCES lives(id) ON DELETE CASCADE,
+    ts      INTEGER NOT NULL,
+    tipo    TEXT    NOT NULL CHECK (tipo IN ('bom', 'atencao', 'ruim', 'sem_sinal', 'sem_dados')),
+    detalhe TEXT    NOT NULL DEFAULT '' CHECK (length(detalhe) <= 200)
+) STRICT;
+CREATE INDEX IF NOT EXISTS monitor_events_live_idx ON monitor_events(live_id, ts);
+CREATE INDEX IF NOT EXISTS monitor_events_ts_idx ON monitor_events(ts);
+
+------------------------------------------------------------------------
+-- v12 (D62): alertas do monitor por Telegram e comando /status. UM bot do servidor; o token vive so no worker-monitor
+-- (Docker secret). A api nunca fala com o Telegram: grava pedidos (codigo, mensagem de teste) e o worker-monitor entrega.
+-- telegram_bot      : uma linha (id 1) escrita pelo worker: estado do bot ('ativo' | 'desligado' = sem token | 'erro'), @username
+--                     (getMe) e o ultimo update_id confirmado (para nao reprocessar mensagens apos reiniciar). Nunca o token.
+-- telegram_links    : conversa (privada ou grupo) ligada a UM CONJUNTO (D66); criada pelo worker ao receber `/start CODIGO` (o codigo
+--                     e do conjunto), apagada pela api (desligar) ou pelo worker (`/parar`, ou o Telegram recusou). Unica por
+--                     (chat_id, set_id); owner_id e o dono do conjunto (D50/D63).
+-- telegram_codes    : so o hash (sha256) do codigo LS-XXXX, o dono, o CONJUNTO, a validade (10 min) e o uso (uso unico).
+-- telegram_config   : regras por conjunto (escrita so pela api; sem linha = desligado).
+-- telegram_live_mute: lives que NAO avisam (sem linha = avisa).
+-- telegram_state    : por live, o ultimo monitor_events ja tratado e o aviso em aberto (para a mensagem de volta ao normal) e o
+--                     ultimo aviso enviado (cooldown). Escrita so pelo worker.
+-- telegram_outbox   : mensagens a entregar (alertas e testes). Linhas 'enviado'/'erro' de teste ficam 1 h para o painel ler.
+------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS telegram_bot (
+    id            INTEGER PRIMARY KEY CHECK (id = 1),
+    estado        TEXT    NOT NULL CHECK (estado IN ('ativo', 'desligado', 'erro')),
+    username      TEXT    CHECK (username IS NULL OR length(username) <= 64),
+    update_offset INTEGER NOT NULL DEFAULT 0,
+    updated_at    INTEGER NOT NULL
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS telegram_links (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    owner_id   INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    set_id     INTEGER NOT NULL REFERENCES sets(id) ON DELETE CASCADE,
+    chat_id    INTEGER NOT NULL,
+    chat_tipo  TEXT    NOT NULL CHECK (chat_tipo IN ('privado', 'grupo')),
+    nome       TEXT    NOT NULL DEFAULT '' CHECK (length(nome) <= 60),
+    created_at INTEGER NOT NULL,
+    UNIQUE (chat_id, set_id)
+) STRICT;
+CREATE INDEX IF NOT EXISTS telegram_links_chat_idx ON telegram_links(chat_id);
+
+CREATE TABLE IF NOT EXISTS telegram_codes (
+    code_hash  TEXT    PRIMARY KEY CHECK (length(code_hash) = 64),
+    owner_id   INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    set_id     INTEGER NOT NULL REFERENCES sets(id) ON DELETE CASCADE,
+    expires_at INTEGER NOT NULL,
+    used_at    INTEGER
+) STRICT, WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS telegram_config (
+    set_id      INTEGER PRIMARY KEY REFERENCES sets(id) ON DELETE CASCADE,
+    enabled     INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0, 1)),
+    on_bitrate  INTEGER NOT NULL DEFAULT 1 CHECK (on_bitrate IN (0, 1)),
+    on_latency  INTEGER NOT NULL DEFAULT 1 CHECK (on_latency IN (0, 1)),
+    on_nosignal INTEGER NOT NULL DEFAULT 1 CHECK (on_nosignal IN (0, 1)),
+    on_recovery INTEGER NOT NULL DEFAULT 1 CHECK (on_recovery IN (0, 1)),
+    confirm_s   INTEGER NOT NULL DEFAULT 10 CHECK (confirm_s BETWEEN 0 AND 300),
+    cooldown_min INTEGER NOT NULL DEFAULT 5 CHECK (cooldown_min BETWEEN 0 AND 120),
+    updated_at  INTEGER NOT NULL,
+    on_warn     INTEGER NOT NULL DEFAULT 0 CHECK (on_warn IN (0, 1)),
+    on_bad      INTEGER NOT NULL DEFAULT 1 CHECK (on_bad IN (0, 1))
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS telegram_live_mute (
+    live_id INTEGER PRIMARY KEY REFERENCES lives(id) ON DELETE CASCADE
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS telegram_state (
+    live_id       INTEGER PRIMARY KEY REFERENCES lives(id) ON DELETE CASCADE,
+    last_event_id INTEGER NOT NULL DEFAULT 0,
+    alert_tipo    TEXT    CHECK (alert_tipo IS NULL OR alert_tipo IN ('atencao', 'ruim', 'sem_sinal')),
+    alert_since   INTEGER,
+    notified_tipo TEXT,
+    notified_at   INTEGER
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS telegram_outbox (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    owner_id   INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    chat_id    INTEGER NOT NULL,
+    kind       TEXT    NOT NULL CHECK (kind IN ('alerta', 'teste')),
+    texto      TEXT    NOT NULL CHECK (length(texto) <= 1000),
+    estado     TEXT    NOT NULL DEFAULT 'pendente' CHECK (estado IN ('pendente', 'enviado', 'erro')),
+    tentativas INTEGER NOT NULL DEFAULT 0,
+    proxima_em INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    sent_at    INTEGER,
+    set_id     INTEGER REFERENCES sets(id) ON DELETE CASCADE
+) STRICT;
+CREATE INDEX IF NOT EXISTS telegram_outbox_estado_idx ON telegram_outbox(estado, proxima_em);

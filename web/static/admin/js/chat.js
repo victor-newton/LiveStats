@@ -10,7 +10,9 @@ import { dropdown } from './dropdown.js';
 import { infoTip } from './infotip.js';
 import { write, requestRefresh, sessionLost } from './net.js';
 import { linkItem, toast } from './ui.js';
-import { state, liveName, sortedLives } from './store.js';
+import {
+  state, liveName, sortedLives, hasFeature,
+} from './store.js';
 
 const PLAT = /** @type {Record<string, {nome: string, sigla: string, cor: string, shapes: [string, Record<string, string>][]}>} */ ({
   yt: {
@@ -377,7 +379,7 @@ async function toggleLive(liveId, want) {
  * @param {any} set
  */
 export function renderChat(set) {
-  const on = !!(set.chat && set.chat.enabled);
+  const on = hasFeature('chat') && !!(set.chat && set.chat.enabled); // D63: recurso desligado = o cartão nem aparece
   R.root.hidden = !on;
   if (!on) return;
   if (loadedFor !== set.id) {

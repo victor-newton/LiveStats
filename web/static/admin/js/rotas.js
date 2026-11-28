@@ -7,7 +7,7 @@
 /** Nome da rota (primeiro trecho do caminho) -> tela do painel. */
 const NAME_TO_SCREEN = {
   inicio: 'visao',
-  conjuntos: 'conjuntos',
+  conjuntos: 'visao', // a lista de conjuntos é o Início (redesenho do painel)
   contador: 'inscritos',
   saude: 'saude',
   mestre: 'mestre',
@@ -17,8 +17,12 @@ const NAME_TO_SCREEN = {
 /** @type {Record<string, string>} */
 const SCREEN_TO_NAME = {
   visao: 'inicio',
-  conjuntos: 'conjuntos',
+  conjuntos: 'inicio',
   conjunto: 'conjuntos',
+  monitor: 'conjuntos',
+  alertas: 'conjuntos',
+  chat: 'conjuntos',
+  links: 'conjuntos',
   inscritos: 'contador',
   saude: 'saude',
   mestre: 'mestre',
@@ -34,11 +38,13 @@ export const DEFAULT_PATH = '/inicio';
  * @returns {Route | null}
  */
 export function parsePath(path) {
-  const m = /^\/(inicio|conjuntos|contador|saude|mestre|conta)(?:\/(\d{1,15}))?\/?$/.exec(path);
+  const m = /^\/(inicio|conjuntos|contador|saude|mestre|conta)(?:\/(\d{1,15})(\/monitor|\/alertas|\/chat|\/links)?)?\/?$/.exec(path);
   if (!m) return null;
   if (m[2] !== undefined) {
     if (m[1] !== 'conjuntos') return null;
-    return { screen: 'conjunto', setId: Number(m[2]), focus: null, userId: null };
+    /** @type {Record<string, Route['screen']>} */
+    const sub = { '/monitor': 'monitor', '/alertas': 'alertas', '/chat': 'chat', '/links': 'links' };
+    return { screen: m[3] ? sub[m[3]] : 'conjunto', setId: Number(m[2]), focus: null, userId: null };
   }
   const screen = /** @type {Route['screen']} */ (NAME_TO_SCREEN[/** @type {keyof typeof NAME_TO_SCREEN} */ (m[1])]);
   return { screen, setId: null, focus: null };
@@ -53,6 +59,14 @@ export function pathOf(route) {
   if (route.screen === 'conjunto') {
     if (route.userId !== undefined && route.userId !== null) return '/mestre';
     return `/conjuntos/${route.setId}`;
+  }
+  if (route.screen === 'monitor') {
+    if (route.userId !== undefined && route.userId !== null) return '/mestre';
+    return `/conjuntos/${route.setId}/monitor`;
+  }
+  if (route.screen === 'alertas' || route.screen === 'chat' || route.screen === 'links') {
+    if (route.userId !== undefined && route.userId !== null) return '/mestre';
+    return `/conjuntos/${route.setId}/${route.screen}`;
   }
   return `/${SCREEN_TO_NAME[route.screen] || 'inicio'}`;
 }

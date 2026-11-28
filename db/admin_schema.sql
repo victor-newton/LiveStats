@@ -56,3 +56,22 @@ CREATE TABLE IF NOT EXISTS credentials (
     must_change   INTEGER NOT NULL DEFAULT 0 CHECK (must_change IN (0, 1)),
     updated_at    INTEGER NOT NULL
 ) STRICT;
+
+-- D70: links da coordenacao. Quem tem o link edita SO a meta (e, se liberado, cores/fonte) dos overlays de UM conjunto.
+-- Guarda o HASH (SHA-256 hex) do codigo; o codigo so aparece uma vez, na criacao. Datas em epoch (s, UTC).
+-- user_id/set_id apontam para livestats.db (outro banco: sem FK); a api confere dono e conjunto a cada uso.
+CREATE TABLE IF NOT EXISTS coord_links (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    token_hash   TEXT    NOT NULL UNIQUE CHECK (length(token_hash) = 64),
+    user_id      INTEGER NOT NULL,
+    set_id       INTEGER NOT NULL,
+    label        TEXT    NOT NULL DEFAULT '' CHECK (length(label) <= 40),
+    perm_colors  INTEGER NOT NULL DEFAULT 0 CHECK (perm_colors IN (0, 1)),
+    perm_font    INTEGER NOT NULL DEFAULT 0 CHECK (perm_font IN (0, 1)),
+    created_at   INTEGER NOT NULL,
+    expires_at   INTEGER,                                -- NULL = ate cancelar
+    last_seen_at INTEGER,
+    revoked_at   INTEGER
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS idx_coord_links_set ON coord_links (set_id);

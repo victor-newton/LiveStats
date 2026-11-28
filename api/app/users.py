@@ -3,9 +3,14 @@
 from __future__ import annotations
 
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
-USER_COLUMNS = "id, username, display_name, role, status, has_counter, max_sets, max_lives, created_at, last_login_at, last_seen_at"
+from . import features
+
+USER_COLUMNS = (
+    "id, username, display_name, role, status, has_counter, max_sets, max_lives, created_at, last_login_at, last_seen_at,"
+    " feat_chat, feat_monitor, feat_telegram"
+)
 
 
 @dataclass(frozen=True)
@@ -22,6 +27,7 @@ class UserRecord:
     last_login_at: int | None
     last_seen_at: int | None
     must_change: bool = False
+    features: dict[str, bool] = field(default_factory=dict)  # D63: efetivas (mestre = tudo)
 
     @property
     def is_master(self) -> bool:
@@ -38,6 +44,7 @@ class UserRecord:
             "has_counter": self.has_counter,
             "max_sets": self.max_sets,
             "max_lives": self.max_lives,
+            "features": dict(self.features),
         }
 
 
@@ -55,6 +62,7 @@ def from_row(row: sqlite3.Row, must_change: bool = False) -> UserRecord:
         last_login_at=row["last_login_at"],
         last_seen_at=row["last_seen_at"],
         must_change=must_change,
+        features=features.from_row(row, row["role"] == "master"),
     )
 
 

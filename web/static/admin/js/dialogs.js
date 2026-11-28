@@ -9,7 +9,7 @@ import { write, readGoal, requestRefresh } from './net.js';
 import {
   colorField, overlayPreview, armedButton, platBadge, toast,
 } from './ui.js';
-import { setTotals, state } from './store.js';
+import { setTotals, state, hasFeature } from './store.js';
 import { PLATFORM_CLASS, PLATFORM_NAME, safeColor } from './util.js';
 
 /** @typedef {import('./store.js').Route} Route */
@@ -94,7 +94,7 @@ export function openConfigSet(set) {
   byId('dlgSetT').textContent = 'Configurar conjunto';
   byId('setDelete').hidden = false;
   byId('setSave').textContent = 'Salvar';
-  byId('setChatBox').hidden = false;
+  byId('setChatBox').hidden = !hasFeature('chat'); // D63
   byId('stChat').setAttribute('aria-checked', String(!!(set.chat && set.chat.enabled)));
   clearMessage(byId('setErr'));
   refreshPreview();
@@ -150,15 +150,26 @@ async function deleteSet() {
   toast('Conjunto apagado');
   const uid = state.route.userId ?? null;
   state.foreign.delete(editing.id);
-  go(uid === null ? { screen: 'conjuntos', setId: null, focus: null } : { screen: 'mestre', setId: null, focus: null, seg: 'dados', userId: uid });
+  go(uid === null ? { screen: 'visao', setId: null, focus: null } : { screen: 'mestre', setId: null, focus: null, seg: 'dados', userId: uid });
   await requestRefresh();
 }
 
 // ------------------------------------------------------------------ adicionar live
 
+/** Primeiros trechos do youtube.com que são rotas do site, não canal (espelha api/app/platforms.py). */
+const YT_RESERVADOS = new Set(['watch', 'live', 'shorts', 'channel', 'c', 'user', 'playlist', 'feed', 'results', 'embed', 'hashtag', 'gaming', 'premium',
+  'account', 'about', 'reporthistory', 'podcasts', 'trending', 'music', 'kids', 'tv', 'post', 'source', 'clip', 'redirect', 'oembed',
+  'attribution_link', 's', 't', 'yt', 'howyoutubeworks', 'creators', 'upload', 'studio', 'signin', 'logout']);
+
+/** Endereço personalizado sem @ (youtube.com/gaules, youtube.com/c/gaules): vale como o @ do mesmo nome. @param {string} u @returns {string | null} */
+function ytNome(u) {
+  const m = u.match(/youtube\.com\/(?:c\/)?([\w.-]{3,30})(?:\/live)?\/?(?:[?#].*)?$/i);
+  return m && !YT_RESERVADOS.has(m[1].toLowerCase()) ? `@${m[1]}` : null;
+}
+
 /** @type {[RegExp, string, (u: string) => string][]} */
 const DETECT = [
-  [/youtu(\.be|be\.com)/i, 'youtube', (u) => (u.match(/[?&]v=([\w-]{11})/) || u.match(/youtu\.be\/([\w-]{11})/) || u.match(/(@[\w.-]+)/) || [, 'vídeo'])[1] || 'vídeo'],
+  [/youtu(\.be|be\.com)/i, 'youtube', (u) => (u.match(/[?&]v=([\w-]{11})/) || u.match(/youtu\.be\/([\w-]{11})/) || u.match(/(@[\w.-]+)/) || [, ytNome(u) || 'vídeo'])[1] || 'vídeo'],
   [/twitch\.tv/i, 'twitch', (u) => ((u.match(/twitch\.tv\/(\w+)/i) || [, '?'])[1] || '?').toLowerCase()],
   [/kick\.com/i, 'kick', (u) => ((u.match(/kick\.com\/([\w-]+)/i) || [, '?'])[1] || '?').toLowerCase()],
 ];
@@ -208,7 +219,7 @@ function modeOption(selected, title, text) {
  */
 function youtubeMode(box, u) {
   const video = /[?&]v=[\w-]{11}|youtu\.be\/[\w-]{11}|\/(live|shorts)\/[\w-]{11}/.test(u);
-  const channel = !video && /youtube\.com\/(@[\w.-]+|channel\/UC[\w-]{22})/.test(u);
+  const channel = !video && (/youtube\.com\/(@[\w.-]+|channel\/UC[\w-]{22})/.test(u) || ytNome(u) !== null);
   if (!video && !channel) return;
   const opts = video
     ? [modeOption(true, 'Esta live exata', 'Lê só este vídeo. Quando ela acabar, a live fica "encerrada" no painel.'),

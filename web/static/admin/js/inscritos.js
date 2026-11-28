@@ -15,7 +15,7 @@ import {
   armedButton, colorField, overlayPreview, linkItem, toast,
 } from './ui.js';
 import { subsCards } from './parts.js';
-import { state, subsNow } from './store.js';
+import { state, subsNow, counterNeverConfigured } from './store.js';
 import {
   inheritNumbers, relTime, safeColor, toEpoch,
 } from './util.js';
@@ -269,8 +269,9 @@ export function render(first) {
   renderOrigin();
   const ck = c && c.cookies ? c.cookies : { configured: false, count: 0 };
   const loaded = !!ck.configured && ck.count > 0;
-  R.badge.textContent = loaded ? `${ck.count} cookies carregados` : 'Nenhum cookie: o scraper não está autenticado';
-  R.badge.className = `status-badge ${loaded ? 'ok' : 'bad'}`;
+  const nunca = counterNeverConfigured(c);
+  R.badge.textContent = loaded ? `${ck.count} cookies carregados` : nunca ? 'Contador não configurado' : 'Nenhum cookie: o scraper não está autenticado';
+  R.badge.className = `status-badge ${loaded ? 'ok' : nunca ? 'off' : 'bad'}`;
   if (!dirty && c) {
     setFontValue(R.font, c.font);
     R.color.set(safeColor(c.text_color, '#FFFFFF'));

@@ -78,7 +78,12 @@ def _subscribers_object_or_error(state: AppState, counter_id: int = MASTER_COUNT
     if not _valid_id(counter_id):
         raise HTTPException(status_code=404, detail=COUNTER_NOT_FOUND)
     with db.connection(db.open_shared, state.settings.db_path) as conn:
-        counter = conn.execute("SELECT id, font, text_color FROM counters WHERE id = ?", (counter_id,)).fetchone()
+        # D63: dono sem o recurso 'contador' (has_counter = 0) = "nao disponivel" (o mestre sempre tem)
+        counter = conn.execute(
+            "SELECT c.id, c.font, c.text_color FROM counters c JOIN users u ON u.id = c.owner_id"
+            " WHERE c.id = ? AND (u.role = 'master' OR u.has_counter = 1)",
+            (counter_id,),
+        ).fetchone()
         if counter is None:
             raise HTTPException(status_code=404, detail=COUNTER_NOT_FOUND)
         row = conn.execute("SELECT value, raw, read_at FROM subscriber_reading WHERE counter_id = ?", (counter_id,)).fetchone()
@@ -171,7 +176,10 @@ def public_chat(set_id: int, state: AppState = Depends(get_state)) -> Response:
     if not _valid_id(set_id):
         raise HTTPException(status_code=404, detail=SET_NOT_FOUND)
     with db.connection(db.open_shared, state.settings.db_path) as conn:
-        if conn.execute("SELECT 1 FROM sets WHERE id = ?", (set_id,)).fetchone() is None:
+        # D63: dono sem o recurso 'chat' = "nao disponivel" (o mesmo 404 de conjunto inexistente, sem vazar nada)
+        if conn.execute(
+            "SELECT 1 FROM sets s JOIN users u ON u.id = s.owner_id WHERE s.id = ? AND (u.role = 'master' OR u.feat_chat = 1)", (set_id,)
+        ).fetchone() is None:
             raise HTTPException(status_code=404, detail=SET_NOT_FOUND)
         return _json(dumps(chats.public_appearance(conn, set_id)))
 

@@ -1,7 +1,7 @@
 """Deteccao de plataforma e normalizacao da referencia (``ref``) a partir da URL digitada no painel (D40).
 
 YouTube: ``watch?v=ID``, ``youtu.be/ID``, ``/live/ID``, ``/shorts/ID`` -> ID de 11 caracteres;
-``youtube.com/@handle/live`` -> ``@handle``; ``youtube.com/channel/UC.../live`` -> ``UC...`` (o worker resolve
+``youtube.com/@handle/live`` -> ``@handle``; ``youtube.com/nome`` e ``youtube.com/c/nome`` (endereco personalizado, sem @) -> ``@nome``; ``youtube.com/channel/UC.../live`` -> ``UC...`` (o worker resolve
 para o video ao vivo atual a cada ciclo). Twitch: ``twitch.tv/<login>`` -> login em minusculas.
 Kick: ``kick.com/<slug>`` -> slug em minusculas. Qualquer outra URL e invalida.
 """
@@ -30,6 +30,14 @@ _TWITCH_RESERVED = {
 }
 _KICK_RESERVED = {"categories", "category", "video", "videos", "dashboard", "search", "browse", "following"}
 
+_VANITY = re.compile(r"[A-Za-z0-9._\-]{3,30}")
+# Primeiros segmentos do youtube.com que NAO sao canal (rotas do proprio site): `youtube.com/<nome>` so vale fora desta lista.
+_YOUTUBE_RESERVED = {
+    "watch", "live", "shorts", "channel", "c", "user", "playlist", "feed", "results", "embed", "hashtag", "gaming", "premium",
+    "account", "about", "reporthistory", "podcasts", "trending", "music", "kids", "tv", "post", "source", "clip", "redirect",
+    "oembed", "attribution_link", "s", "t", "yt", "howyoutubeworks", "creators", "upload", "studio", "signin", "logout",
+}
+
 _URL_YOUTUBE = re.compile(r"(?:v=|youtu\.be/|/live/)([a-zA-Z0-9_-]{11})")
 
 
@@ -40,6 +48,14 @@ def extract_youtube_video_id(text: str) -> str | None:
     if match:
         return match.group(1)
     return text if _VIDEO_ID.fullmatch(text) else None
+
+
+def por_canal(platform: str, ref: str) -> bool:
+    """O link e POR CANAL (a live ativa do canal) e nao de uma live especifica? Twitch/Kick: sempre; YouTube: ``@handle`` ou
+    ``UC...``; id de video (11 caracteres) e a live exata (D59/D65). Espelha ``worker_monitor.fontes.link_por_canal``."""
+    if platform in ("twitch", "kick"):
+        return True
+    return platform == "youtube" and not _VIDEO_ID.fullmatch(ref) and bool(_HANDLE.fullmatch(ref) or _CHANNEL_ID.fullmatch(ref))
 
 
 def _segments(path: str) -> list[str]:
@@ -96,4 +112,12 @@ def _youtube(seg: list[str], query: str) -> str | None:
         return seg[1]
     if len(seg) == 3 and seg[0] == "channel" and seg[2] == "live" and _CHANNEL_ID.fullmatch(seg[1]):
         return seg[1]
+    # Endereco personalizado sem @ (youtube.com/gaules, youtube.com/c/gaules, com ou sem /live): o YouTube trata como o @ do mesmo nome.
+    nome = None
+    if len(seg) in (1, 2) and seg[0].lower() not in _YOUTUBE_RESERVED and (len(seg) == 1 or seg[1] == "live"):
+        nome = seg[0]
+    elif len(seg) in (2, 3) and seg[0] == "c" and (len(seg) == 2 or seg[2] == "live"):
+        nome = seg[1]
+    if nome is not None and _VANITY.fullmatch(nome):
+        return "@" + nome
     return None

@@ -45,6 +45,10 @@ O LiveStats não usa a YouTube Data API: o `worker-lives` lê as páginas públi
 
    Troque `192.168.0.10` pelo IP real (repita `IP:...` para mais de um). Sem esses dois arquivos o `web` **não sobe** (o log diz qual falta); ele nunca cai para HTTP. Para renovar, gere um par novo e rode `docker compose up -d --force-recreate web`.
 
+## Opcional: token do bot do Telegram (D62)
+
+`telegram_bot_token.txt` (container `worker-monitor`, somente) guarda o token do bot que envia os alertas do monitor e responde ao `/status`. É **opcional**: o `install.sh` cria o arquivo **vazio** (o Compose exige que ele exista) e, vazio, o recurso fica desligado (o painel mostra "bot não configurado" e nada mais muda). Para ligar, crie o bot no @BotFather e cole o token direto nesse arquivo, no servidor (um valor só, sem linhas extras; passo a passo em `guia/manutencao.md`). Não passe o token por chat nem por e-mail. Depois: `docker compose up -d --force-recreate worker-monitor`. Modo `644` em pasta `700`, como os outros `.txt`.
+
 Os valores que as ferramentas imprimem são segredos. Não os deixe no histórico do shell de forma compartilhada nem os cole em lugar nenhum fora desses arquivos.
 
 Depois de trocar um segredo, reinicie os serviços que o usam: `docker compose up -d --force-recreate api` (ou o worker correspondente).

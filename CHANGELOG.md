@@ -2,6 +2,30 @@
 
 Todas as mudanças relevantes do LiveStats ficam neste arquivo. O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o projeto usa [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
+## [3.3.0] - 2026-11-28
+
+### Adicionado
+
+- **Lápis da meta de likes**: um lápis ao lado dos likes (e na linha de cada live do YouTube) abre um editor rápido da meta, com atalhos de ±1.000, +5 mil, +10 mil, dobrar, próxima meta redonda e sem meta. Enter salva, Esc cancela e **Desfazer** fica por 10 segundos. Quando a meta é batida, o lápis pulsa.
+- **Link da coordenação**: em **Link da coordenação** (cabeçalho do conjunto) você gera um link para quem coordena a transmissão. Sem conta e de qualquer rede, a pessoa abre `/coordenacao`, vê a prévia do overlay com os likes ao vivo e muda só a meta (e, se você liberar, cores e fonte) daquele conjunto, em rascunho até **Aplicar no ar**. O link vale por 12 horas, 24 horas, 7 dias ou até cancelar. O código vai depois do `#` do endereço (nunca chega ao servidor nem aos registros) e o banco guarda só o resumo dele; cada mudança entra no registro de atividade e cancelar derruba a tela aberta.
+- **Sinal em tela cheia**: uma tela para a régie, com um bloco por live (estado, bitrate, latência) e o gráfico de **constância** do bitrate (faixa de ±15% da mediana, média tracejada, trechos fora da faixa em amarelo, "Estável X% do tempo") e borda amarela quando alguma live sai do normal.
+- **Aviso opcional no navegador** (na Conta): o navegador avisa quando o sinal de uma live do conjunto aberto cai. Desligado por padrão; a permissão só é pedida ao ligar e nada é enviado ao servidor.
+- **"ao vivo · há N s"** no cabeçalho (amarelo depois de 15 s sem dados novos) e rodinha de carregamento no lugar do texto parado.
+
+### Alterado
+
+- **Painel redesenhado**: o Início lista os conjuntos (os ao vivo primeiro, por público, com "Fixar no topo" e os sem live em linhas compactas) e a tela Conjuntos deixou de existir. Dentro de um conjunto, abas fixas no alto: **Visão geral · Sinal · Alertas · Chat · Links**. A Visão geral ganhou quatro números (espectadores, likes contra a meta, pico e sinal), o gráfico e **uma tabela de lives** com espectadores, participação e sinal na mesma linha, ⋯ com copiar links, abrir na plataforma e remover com Desfazer. A rosca, os chips e o cartão "Sinal das transmissões" saíram (repetiam a mesma informação).
+- **Celular**: abas do conjunto sem rolagem lateral, cartões do Sinal compactos (o botão **Gráficos** abre os gráficos), legenda do gráfico de Bitrate e Latência como botões de foco por live, e Alertas com "Comandos do bot" recolhido.
+- **Contador de inscritos nunca configurado deixa de ser erro**: sem aviso vermelho, sem falha no chip do cabeçalho; o Início mostra só "não configurado" com o botão Configurar.
+- Rótulos cinza com mais contraste e o número grande dos inscritos em DM Sans.
+- O Monitor passou a dizer, na própria tela, que mede o que o espectador recebe da plataforma (até 1080p), e não o envio do streamer.
+- A ajuda `/tutorial`, o README e os guias foram atualizados com telas novas.
+
+### Corrigido
+
+- **Link de canal do YouTube sem `@`** (`youtube.com/gaules`, `/gaules/live`, `/c/gaules`) agora é aceito como canal.
+- **Monitor de sinal: "sem sinal" falso na Twitch.** A sonda media o avanço da playlist só pela sequência de mídia, mas a Twitch às vezes faz a janela da playlist crescer; agora a medição considera isso e a live não cai de mentira.
+
 ## [3.2.1] - 2026-11-12
 
 ### Corrigido

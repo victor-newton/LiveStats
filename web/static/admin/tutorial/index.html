@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<title>Ajuda do LiveStats</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/admin-assets/tutorial/tutorial.css">
+<script type="module" src="/admin-assets/tutorial/tutorial.js"></script>
+</head>
+<body>
+<header class="top">
+  <div class="top-in">
+    <div class="brand"><i aria-hidden="true"></i>LIVESTATS <small>· Ajuda</small></div>
+    <div class="search"><input id="busca" type="search" placeholder="Buscar na ajuda (ex.: apagar, overlay, telegram)" aria-label="Buscar na ajuda" autocomplete="off"></div>
+    <a class="btn pri" href="/inicio" id="entrar">Entrar no painel</a>
+  </div>
+</header>
+
+<div class="layout">
+  <button type="button" class="idx-toggle" id="idxToggle" aria-expanded="false" aria-controls="idx"><span id="idxAtual">Índice da ajuda</span><span aria-hidden="true">▾</span></button>
+  <nav class="idx" id="idx" aria-label="Índice da ajuda"></nav>
+  <article id="art" aria-live="polite"></article>
+</div>
+<noscript><p class="layout">A ajuda precisa de JavaScript para abrir os artigos.</p></noscript>
+</body>
+</html>

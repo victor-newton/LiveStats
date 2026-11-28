@@ -3,7 +3,7 @@
 
 import { h, s, setStyle } from './h.js';
 import { sparkline } from './charts.js';
-import { state, subsNow, counterService } from './store.js';
+import { state, subsNow, counterService, counterNeverConfigured } from './store.js';
 import { levelPill } from './ui.js';
 import {
   fmt, hhmm, relTime, setText, toEpoch, DASH,
@@ -14,7 +14,7 @@ const SOURCE_NAME = { lives: 'Leitura das lives', inscritos: 'Contador', api: 'A
 const ACTION_LEVEL = /** @type {Record<string, string>} */ ({
   login_ok: 'ok', login_failed: 'bad', user_created: 'ok', user_updated: 'info', user_reactivated: 'ok', user_suspended: 'warn',
   user_deleted: 'bad', user_purged: 'warn', password_changed: 'info', password_reset: 'warn',
-  set_created: 'info', set_deleted: 'warn', live_created: 'info', live_deleted: 'warn', cookies_sent: 'info',
+  set_created: 'info', set_deleted: 'warn', live_created: 'info', live_deleted: 'warn', lives_reordered: 'info', cookies_sent: 'info',
 });
 /** Marca de cada nível, como num terminal: ✓ ok, › info, ! aviso, ✕ erro. */
 const MARK = /** @type {Record<string, string>} */ ({ ok: '✓', info: '›', warn: '!', bad: '✕' });
@@ -113,7 +113,7 @@ export function subsCards(animate) {
   const subs = subsNow();
   const ins = counterService();
   const ck = c && c.cookies ? c.cookies : null;
-  const sesLabel = !ck || !ck.configured ? 'sem cookies'
+  const sesLabel = !ck || !ck.configured ? (counterNeverConfigured(c) ? 'não configurado' : 'sem cookies')
     : c.auth_state === 'login_required' ? 'pediu login'
       : c.auth_state === 'decrypt_failed' ? 'não decifra'
         : c.auth_state === 'ok' && ck.applied ? 'válida' : 'aguardando';
@@ -136,7 +136,7 @@ export function subsCards(animate) {
     h('div', { class: 'count', text: `${upd !== null ? `atualizado ${relTime(upd)}` : 'aguardando a primeira leitura'}${todayGain !== null ? ` · ${sign(todayGain)} hoje` : ''}` }));
 
   const days = sub && Array.isArray(sub.days) ? sub.days : [];
-  const svg = s('svg', { class: 'spark', viewBox: '0 0 300 70', role: 'img', 'aria-label': 'Inscritos nos últimos 7 dias' });
+  const svg = s('svg', { class: 'spark', viewBox: '0 0 300 70', preserveAspectRatio: 'none', role: 'img', 'aria-label': 'Inscritos nos últimos 7 dias' });
   sparkline(svg, days.map((/** @type {any} */ d) => d.value).filter((/** @type {unknown} */ v) => typeof v === 'number'), '#34D399', animate);
   const total = days.length > 1 && typeof days[0].value === 'number' && typeof days[days.length - 1].value === 'number' ? days[days.length - 1].value - days[0].value : null;
   const gain = h('div', { class: 'card glow-card acc-emerald' },

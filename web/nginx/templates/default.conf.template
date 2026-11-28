@@ -101,7 +101,7 @@ server {
 
     # Rotas do painel por caminho (History API): o MESMO index para uma lista branca exata, sem try_files generico;
     # qualquer outro caminho segue para `location /` (404). Os assets do HTML sao absolutos (/admin-assets/...).
-    location ~ ^/(?:inicio|conjuntos|contador|saude|mestre|conta|conjuntos/[0-9]+)$ {
+    location ~ ^/(?:inicio|conjuntos|contador|saude|mestre|conta|conjuntos/[0-9]+|conjuntos/[0-9]+/monitor|conjuntos/[0-9]+/alertas|conjuntos/[0-9]+/chat|conjuntos/[0-9]+/links)$ {
         limit_req zone=public burst=30 nodelay;
         default_type application/json;
         include /etc/nginx/snippets/static_headers.conf;
@@ -109,6 +109,18 @@ server {
             return 405 '{"detail":"Method Not Allowed"}';
         }
         try_files /admin-assets/index.html =404;
+    }
+
+    # Ajuda do painel (/tutorial): pagina publica, sem login (so texto e animacoes; os dados do usuario nunca entram nela).
+    # Os arquivos dela ficam em /admin-assets/tutorial/. A pagina so pergunta a /api/admin/session se ha sessao.
+    location ~ ^/tutorial/?$ {
+        limit_req zone=public burst=30 nodelay;
+        default_type application/json;
+        include /etc/nginx/snippets/static_headers.conf;
+        if ($request_method !~ ^(GET|HEAD)$) {
+            return 405 '{"detail":"Method Not Allowed"}';
+        }
+        try_files /admin-assets/tutorial/index.html =404;
     }
 
     # O painel v4 carrega ~35 arquivos (modulos JS, CSS, fontes) de uma vez a cada abertura: burst maior que o das
@@ -133,6 +145,42 @@ server {
 
     # --- API de admin. Qualquer metodo comum chega a api, que decide: sem sessao => 401 (D30).
     location /api/admin/ {
+        limit_req zone=admin burst=20 nodelay;
+        default_type application/json;
+        if ($request_method !~ ^(GET|HEAD|POST|PUT|PATCH|DELETE)$) {
+            return 405 '{"detail":"Method Not Allowed"}';
+        }
+        include /etc/nginx/snippets/admin_api_headers.conf;
+        include /etc/nginx/snippets/proxy_api.conf;
+    }
+
+    # --- foto do canal da live (D68): mesma regra da api de admin (sessao exigida pela api, 404 para live de outro dono), mas SEM o
+    # `no-store, private` do resto: a api manda `Cache-Control: private, max-age=3600` + ETag e o navegador guarda a miniatura.
+    # So GET/HEAD; regex para ganhar de `location /api/admin/`. Burst maior: o painel pede varias fotos de uma vez.
+    location ~ ^/api/admin/lives/[0-9]+/avatar$ {
+        limit_req zone=admin burst=60 nodelay;
+        default_type application/json;
+        if ($request_method !~ ^(GET|HEAD)$) {
+            return 405 '{"detail":"Method Not Allowed"}';
+        }
+        include /etc/nginx/snippets/admin_avatar_headers.conf;
+        include /etc/nginx/snippets/proxy_api.conf;
+    }
+
+    # --- API do monitor de sinal (D61): mesma regra da API de admin (sessao obrigatoria, decidida pela api).
+    location /api/monitor/ {
+        limit_req zone=admin burst=20 nodelay;
+        default_type application/json;
+        if ($request_method !~ ^(GET|HEAD|POST|PUT|PATCH|DELETE)$) {
+            return 405 '{"detail":"Method Not Allowed"}';
+        }
+        include /etc/nginx/snippets/admin_api_headers.conf;
+        include /etc/nginx/snippets/proxy_api.conf;
+    }
+
+    # --- API dos alertas por Telegram (D62): mesma regra da API de admin. Sem a barra final (prefixo) para cobrir tambem
+    # `GET /api/telegram`; o que nao existir a api responde 404.
+    location /api/telegram {
         limit_req zone=admin burst=20 nodelay;
         default_type application/json;
         if ($request_method !~ ^(GET|HEAD|POST|PUT|PATCH|DELETE)$) {

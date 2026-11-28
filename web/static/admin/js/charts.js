@@ -115,7 +115,7 @@ function unpinOutside(key, inside, unpin) {
  * @param {number[]} xs
  * @param {(i: number) => HoverInfo} render
  */
-function attachHover(svg, width, height, xs, render) {
+export function attachHover(svg, width, height, xs, render) {
   const box = /** @type {HTMLElement} */ (svg.parentElement);
   const tip = /** @type {HTMLElement} */ (box.querySelector('.tip'));
   const g = s('g', { 'pointer-events': 'none', opacity: 0, class: 'hover-g' });
@@ -159,7 +159,7 @@ function attachHover(svg, width, height, xs, render) {
     if (info.note) tip.appendChild(h('div', { class: 'note', text: info.note }));
     tip.hidden = false;
     const left = Math.min(Math.max(xs[i] / k, 76), Math.max(76, r.width - 76));
-    setStyle(tip, { left: `${left}px`, top: `${Math.min(...info.points.map((p) => p.y)) / k}px` });
+    setStyle(tip, { left: `${left}px`, top: `${(info.points.length ? Math.min(...info.points.map((p) => p.y)) : info.top) / k}px` });
   };
   const clear = () => {
     g.setAttribute('opacity', '0');

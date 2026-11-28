@@ -10,6 +10,7 @@ import { linkItem, toast } from './ui.js';
 import { state, isMaster } from './store.js';
 import { titleTip } from './infotip.js';
 import { clearMyData } from './danger.js';
+import { avisoSuportado, avisoLigado, definirAviso } from './avisos.js';
 
 const MIN_PASSWORD = 8;
 
@@ -96,9 +97,26 @@ export function initConta() {
     h('div', { class: 'card-h' }, titleTip('h2', 'Zona de risco', 'Apaga todos os seus conjuntos, lives, leituras e o contador. A conta e a senha continuam. Pede para digitar o nome de usuário e não dá para desfazer.')),
     h('div', { class: 'form-actions' }, clearBtn));
 
+  // aviso opcional no navegador: desligado por padrão; a permissão só é pedida ao ligar
+  const avisoMsg = h('p', { class: 'msg', id: 'acAvisoMsg', hidden: true });
+  const avisoSw = h('button', { type: 'button', class: 'chat-switch', role: 'switch', id: 'acAviso', 'aria-checked': String(avisoLigado()), 'aria-label': 'Avisar neste navegador quando um sinal cair' });
+  avisoSw.addEventListener('click', async () => {
+    const quer = avisoSw.getAttribute('aria-checked') !== 'true';
+    const r = await definirAviso(quer);
+    avisoSw.setAttribute('aria-checked', String(r === 'ligado'));
+    avisoMsg.hidden = r === 'ligado' || r === 'desligado';
+    avisoMsg.className = 'msg err';
+    avisoMsg.textContent = r === 'negado' ? 'O navegador não deu a permissão. Libere os avisos deste site nas configurações dele e tente de novo.' : r === 'sem_suporte' ? 'Este navegador não mostra avisos.' : '';
+    if (r === 'ligado') toast('Vou avisar neste navegador quando um sinal cair');
+  });
+  const avisos = h('div', { class: 'card glow-card acc-cyan', id: 'acAvisos' },
+    h('div', { class: 'card-h' }, titleTip('h2', 'Avisos neste navegador', 'O navegador avisa quando o sinal de uma live do conjunto aberto cai. Vale só aqui, enquanto o painel estiver aberto. Nada é enviado a lugar nenhum.')),
+    h('div', { class: 'ctl-linha' }, h('span', { text: avisoSuportado() ? 'Avisar quando um sinal cair' : 'Este navegador não mostra avisos' }), avisoSw), avisoMsg);
+
   byId('scr-conta').replaceChildren(
     h('div', { class: 'head' }, titleTip('h1', 'Conta', 'Seu nome, sua senha e a sua sessão.')),
     h('div', { class: 'grid-2' }, profile, pw),
+    avisos,
     sess,
     risk);
 }

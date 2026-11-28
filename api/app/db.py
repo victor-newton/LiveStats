@@ -17,6 +17,8 @@ from typing import Iterator
 # Tabelas que a api pode ler (e, em alguns casos, escrever) em livestats.db.
 _SHARED_READ = {
     "schema_meta", "sets", "lives", "live_stats", "channel_info",
+    # v18, D68: foto do canal de cada live (o worker-lives grava; a api so le)
+    "channel_avatar",
     "subscriber_reading", "worker_status", "cookie_sets",
     # v8, D48-D52: usuarios, contadores, estado por contador (escrito pelo worker) e trilha de auditoria
     "users", "counters", "counter_status", "audit_log",
@@ -24,6 +26,10 @@ _SHARED_READ = {
     "set_chat",
     # v6, D43: a api le tudo do historico e da saude
     "live_samples", "set_peaks", "subscriber_samples", "live_reads", "health_minutes", "events",
+    # v11, D61: monitor de sinal (o worker-monitor grava; a api le e grava so os limiares por conjunto)
+    "monitor_config", "monitor_live", "monitor_samples", "monitor_events",
+    # v12, D62: alertas por Telegram (o worker-monitor entrega; a api le o estado e grava codigos, regras e pedidos de teste)
+    "telegram_bot", "telegram_links", "telegram_codes", "telegram_config", "telegram_live_mute", "telegram_state", "telegram_outbox",
 }
 _SHARED_WRITE = {
     # tabela -> acoes permitidas
@@ -45,11 +51,23 @@ _SHARED_WRITE = {
     "live_reads": {sqlite3.SQLITE_DELETE},
     "set_peaks": {sqlite3.SQLITE_DELETE},
     "events": {sqlite3.SQLITE_INSERT, sqlite3.SQLITE_DELETE},  # D43: so eventos source='api' (a poda dos 500 e feita com WHERE source='api')
+    # D61: limiares por conjunto (escritos pela api); o resto do monitor so e apagado em CASCADE com a live/conjunto
+    "monitor_config": {sqlite3.SQLITE_INSERT, sqlite3.SQLITE_UPDATE, sqlite3.SQLITE_DELETE},
+    "monitor_live": {sqlite3.SQLITE_DELETE},
+    "monitor_samples": {sqlite3.SQLITE_DELETE},
+    "monitor_events": {sqlite3.SQLITE_DELETE},
+    # D62: a api grava codigos, regras e pedidos de teste; desliga conversas; o resto so e apagado em CASCADE
+    "telegram_links": {sqlite3.SQLITE_DELETE},
+    "telegram_codes": {sqlite3.SQLITE_INSERT, sqlite3.SQLITE_DELETE},
+    "telegram_config": {sqlite3.SQLITE_INSERT, sqlite3.SQLITE_UPDATE, sqlite3.SQLITE_DELETE},
+    "telegram_live_mute": {sqlite3.SQLITE_INSERT, sqlite3.SQLITE_DELETE},
+    "telegram_state": {sqlite3.SQLITE_DELETE},
+    "telegram_outbox": {sqlite3.SQLITE_INSERT, sqlite3.SQLITE_DELETE},
 }
 # A api so GRAVA o texto cifrado; nunca le de volta.
 _DENIED_COLUMNS = {("cookie_sets", "ciphertext")}
 
-_ADMIN_TABLES = {"admin_sessions", "login_attempts", "credentials"}
+_ADMIN_TABLES = {"admin_sessions", "login_attempts", "credentials", "coord_links"}  # coord_links: D70
 _ADMIN_READ = _ADMIN_TABLES | {"schema_meta"}
 
 _ALWAYS_OK = {
@@ -143,7 +161,7 @@ _COOKIE_SETS_ADDED_COLUMNS = (  # versao 4 (D37)
     ("source", "TEXT NOT NULL DEFAULT 'admin' CHECK (source IN ('admin', 'worker'))"),
     ("renewed_from", "INTEGER CHECK (renewed_from IS NULL OR renewed_from >= 1)"),
 )
-SCHEMA_VERSION = "10"
+SCHEMA_VERSION = "18"
 
 
 
@@ -312,6 +330,146 @@ def _migrate_chat(conn: sqlite3.Connection, schema_sql: str) -> None:
         _rebuild(conn, "worker_status", _ddl_from_schema(schema_sql, "worker_status"), copied)
 
 
+def _migrate_monitor(conn: sqlite3.Connection, schema_sql: str) -> None:
+    """v10 -> v11 (D61): ``worker_status`` reconstruida para aceitar o worker 'monitor' (so se o CHECK ainda nao o conhece; idempotente).
+
+    As tabelas ``monitor_*`` ja vieram do esquema (``CREATE TABLE IF NOT EXISTS``). Roda dentro da transacao de ``_migrate_shared``.
+    """
+    if "'monitor'" not in (_table_sql(conn, "worker_status") or ""):
+        current = _columns(conn, "worker_status")
+        wanted = (
+            "worker, state, last_heartbeat_at, last_success_at, consecutive_failures, interval_seconds, "
+            "next_attempt_at, last_error_code, last_error_message, auth_state, cookies_applied_id, version, mem_bytes"
+        )
+        copied = ", ".join(c for c in wanted.split(", ") if c in current)
+        _rebuild(conn, "worker_status", _ddl_from_schema(schema_sql, "worker_status"), copied)
+
+
+_FEATURE_COLUMNS = ("feat_chat", "feat_monitor", "feat_telegram")
+
+
+def _pre_migrate_features(conn: sqlite3.Connection) -> None:
+    """v12 -> v13 (D63), ANTES de aplicar o esquema: ``users`` ganha ``feat_chat/feat_monitor/feat_telegram``. Quem JA existe fica com
+    tudo LIGADO (preserva o comportamento de hoje); so as contas criadas depois nascem com o padrao basico (features.DEFAULT_FEATURES).
+
+    Atomico (colunas + UPDATE na mesma transacao) e idempotente: o UPDATE so roda na passada em que uma coluna e adicionada; depois
+    disso nunca mais religa o que o mestre desligou. Banco sem ``users`` (novo ou admin.db): nada a fazer (o esquema ja traz as colunas).
+    """
+    present = _columns(conn, "users")
+    missing = [name for name in _FEATURE_COLUMNS if name not in present]
+    if not present or not missing:
+        return
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        for name in missing:
+            conn.execute(f"ALTER TABLE users ADD COLUMN {name} INTEGER NOT NULL DEFAULT 0 CHECK ({name} IN (0, 1))")  # noqa: S608 (constantes)
+        conn.execute("UPDATE users SET feat_chat = 1, feat_monitor = 1, feat_telegram = 1")
+    except BaseException:
+        conn.execute("ROLLBACK")
+        raise
+    conn.execute("COMMIT")
+
+
+def _pre_migrate_telegram(conn: sqlite3.Connection, schema_sql: str) -> None:
+    """v15 -> v16 (D66), ANTES de aplicar o esquema: a ligacao do Telegram passa a ser por CONJUNTO. Atomico e idempotente.
+
+    * ``telegram_codes`` ganha ``set_id``: os codigos pendentes (de dono, sem conjunto) sao descartados.
+    * ``telegram_links`` passa a ser unica por (chat_id, set_id): conversa PRIVADA ja ligada vira uma linha por conjunto do dono
+      (preserva o que ela recebia); conversa de GRUPO ja ligada e REMOVIDA (um grupo via os conjuntos de todos os clientes do
+      dono; precisa religar por conjunto). ``owner_id``, tipo, nome e criado_em se mantem.
+    * ``telegram_outbox`` ganha ``set_id`` (NULL nas antigas); alertas antigos ainda na fila sao descartados (sem conjunto, nao ha
+      como saber para quem podem ir).
+    O estado de aviso/cooldown (``telegram_state``) ja e por live, logo por conjunto: nao muda.
+    """
+    links = _columns(conn, "telegram_links")
+    codes = _columns(conn, "telegram_codes")
+    outbox = _columns(conn, "telegram_outbox")
+    if (not links or "set_id" in links) and (not codes or "set_id" in codes) and (not outbox or "set_id" in outbox):
+        return
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        if codes and "set_id" not in codes:
+            conn.execute("DROP TABLE telegram_codes")
+            conn.execute(_ddl_from_schema(schema_sql, "telegram_codes"))
+        if links and "set_id" not in links:
+            conn.execute("ALTER TABLE telegram_links RENAME TO telegram_links_old")
+            conn.execute(_ddl_from_schema(schema_sql, "telegram_links"))
+            conn.execute(
+                "INSERT INTO telegram_links (owner_id, set_id, chat_id, chat_tipo, nome, created_at)"
+                " SELECT k.owner_id, s.id, k.chat_id, k.chat_tipo, k.nome, k.created_at"
+                " FROM telegram_links_old k JOIN sets s ON s.owner_id = k.owner_id WHERE k.chat_tipo = 'privado' ORDER BY k.id, s.id"
+            )
+            conn.execute("DROP TABLE telegram_links_old")
+        if outbox and "set_id" not in outbox:
+            conn.execute("ALTER TABLE telegram_outbox ADD COLUMN set_id INTEGER REFERENCES sets(id) ON DELETE CASCADE")
+            conn.execute("DELETE FROM telegram_outbox WHERE kind = 'alerta'")
+    except BaseException:
+        conn.execute("ROLLBACK")
+        raise
+    conn.execute("COMMIT")
+
+
+def _migrate_features(conn: sqlite3.Connection) -> None:
+    """D63: o mestre sempre tem tudo (os workers leem as colunas sem conhecer o papel). Idempotente; roda dentro da transacao de ``_migrate_shared``."""
+    conn.execute("UPDATE users SET feat_chat = 1, feat_monitor = 1, feat_telegram = 1 WHERE role = 'master'")
+
+
+def _migrate_limites(conn: sqlite3.Connection) -> None:
+    """v13 -> v14 (D64): limites do monitor num lugar so, com Atencao e Ruim; o Telegram so escolhe o que avisa. Idempotente.
+
+    * ``monitor_config`` ganha ``bitrate_warn_pct`` e ``latency_bad_s``. Quem ja tinha linha recebe o que o comportamento antigo fazia
+      (Atencao = Ruim + 20 pontos; latencia ruim = o dobro da de Atencao), para nada mudar de uma hora para outra.
+    * ``telegram_config`` ganha ``on_warn`` e ``on_bad``: ``on_bad`` herda ``on_bitrate OR on_latency`` e ``on_warn`` nasce desligado.
+      ``on_bitrate``/``on_latency`` ficam na tabela, sem uso.
+    Os valores de compatibilidade so sao gravados na passada em que a coluna e adicionada (nunca religa o que o usuario desligou depois).
+    """
+    mon = _columns(conn, "monitor_config")
+    if mon and "bitrate_warn_pct" not in mon:
+        conn.execute("ALTER TABLE monitor_config ADD COLUMN bitrate_warn_pct INTEGER NOT NULL DEFAULT 80 CHECK (bitrate_warn_pct BETWEEN 10 AND 100)")
+        conn.execute("UPDATE monitor_config SET bitrate_warn_pct = MIN(100, bitrate_pct + 20)")
+    if mon and "latency_bad_s" not in mon:
+        conn.execute("ALTER TABLE monitor_config ADD COLUMN latency_bad_s INTEGER NOT NULL DEFAULT 20 CHECK (latency_bad_s BETWEEN 1 AND 240)")
+        conn.execute("UPDATE monitor_config SET latency_bad_s = MAX(latency_s * 2, latency_s + 1)")
+    tel = _columns(conn, "telegram_config")
+    if tel and "on_warn" not in tel:
+        conn.execute("ALTER TABLE telegram_config ADD COLUMN on_warn INTEGER NOT NULL DEFAULT 0 CHECK (on_warn IN (0, 1))")
+    if tel and "on_bad" not in tel:
+        conn.execute("ALTER TABLE telegram_config ADD COLUMN on_bad INTEGER NOT NULL DEFAULT 1 CHECK (on_bad IN (0, 1))")
+        if "on_bitrate" in tel and "on_latency" in tel:
+            conn.execute("UPDATE telegram_config SET on_bad = CASE WHEN on_bitrate = 1 OR on_latency = 1 THEN 1 ELSE 0 END")
+
+
+def _migrate_renovada(conn: sqlite3.Connection) -> None:
+    """v14 -> v15 (D65): ``monitor_live.renovada_em`` (epoch; NULL = nunca) diz quando o canal passou a medir uma live nova. Idempotente."""
+    mon = _columns(conn, "monitor_live")
+    if mon and "renovada_em" not in mon:
+        conn.execute("ALTER TABLE monitor_live ADD COLUMN renovada_em INTEGER")
+
+
+def _migrate_ui_pos(conn: sqlite3.Connection) -> None:
+    """v16 -> v17 (D67): ``lives.ui_pos`` e a ordem das lives so no painel (por conjunto). Idempotente.
+
+    A coluna e preenchida UMA vez, na passada em que e adicionada, com a ordem que o painel ja mostrava
+    (``position``, empate pelo id), para nada mudar de lugar na migracao. Novas lives entram no fim.
+    """
+    cols = _columns(conn, "lives")
+    if cols and "ui_pos" not in cols:
+        conn.execute("ALTER TABLE lives ADD COLUMN ui_pos INTEGER NOT NULL DEFAULT 0")
+        conn.execute(
+            "UPDATE lives SET ui_pos = (SELECT count(*) FROM lives o WHERE o.set_id = lives.set_id "
+            "AND (o.position < lives.position OR (o.position = lives.position AND o.id < lives.id)))"
+        )
+
+
+def compact_ui_pos(conn: sqlite3.Connection, set_id: int) -> None:
+    """D67: ``lives.ui_pos`` volta a 0..n-1 sem buracos no conjunto (depois de apagar uma live). Mantem a ordem atual."""
+    conn.execute(
+        "UPDATE lives SET ui_pos = (SELECT count(*) FROM lives o WHERE o.set_id = lives.set_id "
+        "AND (o.ui_pos < lives.ui_pos OR (o.ui_pos = lives.ui_pos AND o.id < lives.id))) WHERE set_id = ?",
+        (set_id,),
+    )
+
+
 def _migrate_settings_to_counter(conn: sqlite3.Connection) -> None:
     """A aparencia do contador (``settings.subs_font/subs_text_color``) vai para ``counters(1)``; ``settings`` deixa de existir."""
     if _table_sql(conn, "settings") is None:
@@ -326,7 +484,7 @@ def _migrate_settings_to_counter(conn: sqlite3.Connection) -> None:
 
 
 def _migrate_shared(conn: sqlite3.Connection, schema_sql: str) -> None:
-    """Leva um banco compartilhado v1..v9 a v10 (idempotente; nada se perde). Roda so no banco compartilhado.
+    """Leva um banco compartilhado v1..v17 a v18 (v18/D68: tabela channel_avatar, vinda do esquema; v17/D67: lives.ui_pos, ordem so do painel; v16/D66: Telegram por conjunto, migrado antes do esquema em ``_pre_migrate_telegram``; v15/D65: monitor_live.renovada_em; v14/D64: limites de Atencao/Ruim e avisos por nivel; v12/D62: so tabelas novas, vindas do esquema; v13/D63: colunas de funcionalidades em users) (idempotente; nada se perde). Roda so no banco compartilhado.
 
     As tabelas novas (sets, lives, channel_info; v6: historico, saude e eventos; v8: users, counters, counter_status, audit_log) ja foram
     criadas por ``CREATE TABLE IF NOT EXISTS`` no esquema. O ``live_stats`` de formato anterior (coluna ``slot``) bloqueou o
@@ -361,6 +519,11 @@ def _migrate_shared(conn: sqlite3.Connection, schema_sql: str) -> None:
         _migrate_channel_override(conn)
         _migrate_worker_memory(conn)
         _migrate_chat(conn, schema_sql)
+        _migrate_monitor(conn, schema_sql)
+        _migrate_features(conn)
+        _migrate_limites(conn)
+        _migrate_renovada(conn)
+        _migrate_ui_pos(conn)
         _migrate_settings_to_counter(conn)
         version = conn.execute("SELECT value FROM schema_meta WHERE key = 'schema_version'").fetchone()
         if version is not None and version[0] != SCHEMA_VERSION:
@@ -396,6 +559,8 @@ def bootstrap_schema(db_path: str, schema_file: str) -> None:
     try:
         conn.execute("PRAGMA foreign_keys=OFF")  # so durante a pre-migracao; o esquema liga de novo
         _pre_migrate_v8(conn)
+        _pre_migrate_features(conn)
+        _pre_migrate_telegram(conn, sql)
         conn.executescript(sql)
         conn.execute("PRAGMA foreign_keys=ON")
         _migrate_shared(conn, sql)

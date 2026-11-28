@@ -14,18 +14,19 @@ import { PLATFORM_NAME } from './util.js';
 
 /**
  * @typedef {object} Route
- * @property {'visao' | 'conjuntos' | 'conjunto' | 'inscritos' | 'conta' | 'saude' | 'mestre'} screen
+ * @property {'visao' | 'conjuntos' | 'conjunto' | 'monitor' | 'alertas' | 'chat' | 'links' | 'inscritos' | 'conta' | 'saude' | 'mestre' | 'bloqueado'} screen
  * @property {number | null} setId
  * @property {{live?: number, links?: boolean} | null} focus
  * @property {'usuarios' | 'atividade' | 'uso' | 'dados'} [seg] segmento da aba Mestre
  * @property {number | null} [userId] usuário em "Dados do usuário" (também o dono do conjunto aberto pelo mestre)
+ * @property {Route} [blockedFrom] só na tela 'bloqueado' (D63): a rota pedida que o mestre não liberou para esta conta
  */
 
 export const state = {
   /** @type {any[]} */
   sets: [],
   limits: { max_sets: 50, max_lives: 200 },
-  /** usuário da sessão (D48): {id, username, display_name, role, must_change_password, has_counter, max_sets, max_lives} */
+  /** usuário da sessão (D48): {id, username, display_name, role, must_change_password, has_counter, max_sets, max_lives, features (D63)} */
   /** @type {any} */
   user: null,
   /** o servidor negou (404) uma rota do mestre: a interface esconde Saúde e Mestre */
@@ -40,8 +41,8 @@ export const state = {
   /** @type {any} */
   subHist: null,
   /** dados do painel mestre (D52) */
-  /** @type {{users: any[] | null, usage: any, activity: any[] | null, data: any, filter: string}} */
-  master: { users: null, usage: null, activity: null, data: null, filter: '' },
+  /** @type {{users: any[] | null, usage: any, activity: any[] | null, data: any, filter: string, defaults: Record<string, boolean> | null}} */
+  master: { users: null, usage: null, activity: null, data: null, filter: '', defaults: null },
   /** conjuntos de OUTRO usuário abertos pelo mestre (id -> conjunto) */
   /** @type {Map<number, any>} */
   foreign: new Map(),
@@ -59,6 +60,8 @@ export const state = {
   /** endereço do painel mostrado na Conta (PUBLIC_ADMIN_URL, se o servidor o informar; senão a origem atual) */
   adminUrl: '',
   apiOk: true,
+  /** instante (ms) da última passada de dados que deu certo; alimenta o "ao vivo · há N s" */
+  lastOkAt: 0,
   /** @type {number | null} */
   apiMs: null,
   /** @type {Route} */
@@ -74,8 +77,9 @@ export function resetState() {
   state.counterOff = false;
   state.status = null;
   state.subHist = null;
-  state.master = { users: null, usage: null, activity: null, data: null, filter: '' };
+  state.master = { users: null, usage: null, activity: null, data: null, filter: '', defaults: null };
   state.foreign.clear();
+  localOrder.clear();
   state.health = null;
   state.hist.clear();
   state.sparks.clear();
@@ -89,6 +93,33 @@ export function resetState() {
 /** O usuário logado é o mestre (e o servidor não negou as rotas dele). */
 export function isMaster() {
   return !!state.user && state.user.role === 'master' && !state.masterDenied;
+}
+
+/**
+ * Funcionalidades que o mestre libera por conta (D63). `telegram` depende de `monitor`. O mestre tem tudo; um servidor
+ * antigo (sem `features` na sessão) libera tudo, como sempre foi.
+ * @typedef {'contador' | 'chat' | 'monitor' | 'telegram'} FeatureKey
+ */
+/** @type {readonly [FeatureKey, string, string][]} chave, nome e descrição curta (a mesma lista vale no cartão do Mestre) */
+export const FEATURES = [
+  ['contador', 'Contador de inscritos', 'Leitura do Studio, aba e overlay do Contador.'],
+  ['chat', 'Chat unificado', 'Overlay do chat e coleta pelo servidor.'],
+  ['monitor', 'Monitor de sinal', 'Telas e medição do sinal das lives.'],
+  ['telegram', 'Alertas por Telegram', 'Bot, /status e avisos de queda.'],
+];
+
+/** Mensagem fixa de recurso não liberado (a mesma que a api devolve no 403). */
+export const FEATURE_OFF_TEXT = 'Este recurso não está liberado para a sua conta.';
+
+/** @param {FeatureKey} key @returns {boolean} */
+export function hasFeature(key) {
+  const u = state.user;
+  if (!u) return false;
+  if (u.role === 'master') return true;
+  const f = u.features;
+  if (!f || typeof f !== 'object') return key !== 'contador' || u.has_counter !== false;
+  if (key === 'telegram') return f.telegram !== false && f.monitor !== false;
+  return f[key] !== false;
 }
 
 /** @param {number | null} id @returns {any} */
@@ -126,9 +157,59 @@ export function liveName(live) {
   return `${PLATFORM_NAME[live.platform] || live.platform} ${live.ref}`;
 }
 
-/** @param {any} set @returns {any[]} lives em ordem de posição */
+/**
+ * Ordem das lives escolhida arrastando (D67): vale só no painel e é uma propriedade do conjunto. Fica em memória como
+ * "ordem local" enquanto o PUT está no ar e até o servidor devolver a mesma ordem (ou 20 s): leituras antigas que ainda
+ * estejam a caminho não desfazem o que o usuário acabou de fazer.
+ * @type {Map<number, {ids: number[], at: number}>}
+ */
+const localOrder = new Map();
+const LOCAL_ORDER_MS = 20000;
+
+/** @param {number} setId @param {number[]} ids lives do conjunto na nova ordem */
+export function setLocalOrder(setId, ids) {
+  localOrder.set(setId, { ids: [...ids], at: Date.now() });
+}
+
+/** @param {number} [setId] sem argumento descarta todas */
+export function clearLocalOrder(setId) {
+  if (setId === undefined) localOrder.clear(); else localOrder.delete(setId);
+}
+
+/** Grava a nova ordem nas lives do conjunto guardado no estado (`pos` 0..n-1), para todas as telas lerem a mesma. @param {number} setId @param {number[]} ids */
+export function applyOrderToState(setId, ids) {
+  const set = setById(setId);
+  if (!set) return;
+  for (const l of set.lives) {
+    const i = ids.indexOf(l.id);
+    if (i >= 0) l.pos = i;
+  }
+}
+
+/**
+ * Ordena itens de um conjunto pela ordem local (se houver) ou os devolve como vieram (o servidor já manda por `pos`).
+ * Itens que a ordem local não conhece ficam no fim, na ordem em que vieram.
+ * @template T
+ * @param {number} setId
+ * @param {T[]} items
+ * @param {(item: T) => number} idOf
+ * @returns {T[]}
+ */
+export function inLocalOrder(setId, items, idOf) {
+  const local = localOrder.get(setId);
+  if (!local) return items;
+  const server = items.map(idOf);
+  const known = local.ids.filter((id) => server.includes(id));
+  const same = known.length === server.length && known.every((id, i) => id === server[i]);
+  if (same || Date.now() - local.at > LOCAL_ORDER_MS) { localOrder.delete(setId); return items; }
+  const rank = (/** @type {T} */ it) => { const i = local.ids.indexOf(idOf(it)); return i < 0 ? Infinity : i; };
+  return items.map((it, i) => ({ it, i })).sort((a, b) => (rank(a.it) - rank(b.it)) || (a.i - b.i)).map((x) => x.it);
+}
+
+/** @param {any} set @returns {any[]} lives na ordem do painel: a local, ou `pos` (D67; sem `pos`, a posição antiga) e o id */
 export function sortedLives(set) {
-  return [...set.lives].sort((a, b) => (a.position || 0) - (b.position || 0) || a.id - b.id);
+  const base = [...set.lives].sort((a, b) => ((a.pos ?? a.position ?? 0) - (b.pos ?? b.position ?? 0)) || a.id - b.id);
+  return inLocalOrder(set.id, base, (l) => l.id);
 }
 
 /**
@@ -159,6 +240,7 @@ export function setTotals(set) {
  * @property {string} name
  * @property {Level} level
  * @property {string} label texto da pílula
+ * @property {boolean} [neutral] contador nunca configurado: aparece em cinza na Saúde, mas não conta como defeito no chip
  */
 
 /** @param {unknown} st @returns {Level} */
@@ -182,12 +264,14 @@ export function services() {
   /** @type {Record<Level, string>} */
   const word = { ok: 'ok', warn: 'degradado', bad: 'erro', off: 'sem dados' };
   const lvl = workerLevel(lives && lives.state);
-  let insLvl = workerLevel(ins && ins.state);
+  const nunca = counterNeverConfigured();
+  let insLvl = nunca ? 'off' : workerLevel(ins && ins.state);
   if (authState === 'login_required' || authState === 'decrypt_failed') insLvl = 'bad';
   /** @type {Level} */
   let ses = 'off';
   let sesLabel = 'sem dados';
-  if (!ck.configured) { ses = 'bad'; sesLabel = 'sem cookies'; }
+  if (nunca) { ses = 'off'; sesLabel = 'não configurado'; }
+  else if (!ck.configured) { ses = 'bad'; sesLabel = 'sem cookies'; }
   else if (authState === 'login_required') { ses = 'bad'; sesLabel = 'pediu login'; }
   else if (authState === 'decrypt_failed') { ses = 'bad'; sesLabel = 'não decifra'; }
   else if (authState === 'ok' && ck.applied) { ses = 'ok'; sesLabel = 'válida'; }
@@ -196,8 +280,8 @@ export function services() {
   const apiLvl = state.apiOk ? 'ok' : 'bad';
   return [
     { key: 'lives', name: 'Leitura das lives', level: lvl, label: word[lvl] },
-    { key: 'inscritos', name: 'Contador de inscritos', level: insLvl, label: word[insLvl] },
-    { key: 'sessao', name: 'Sessão do Studio', level: ses, label: sesLabel },
+    { key: 'inscritos', name: 'Contador de inscritos', level: insLvl, label: nunca ? 'não configurado' : word[insLvl], neutral: nunca },
+    { key: 'sessao', name: 'Sessão do Studio', level: ses, label: sesLabel, neutral: nunca },
     { key: 'api', name: 'API e banco', level: apiLvl, label: word[apiLvl] },
   ];
 }
@@ -214,6 +298,20 @@ export function subsNow(reading = state.counter && state.counter.reading) {
 }
 
 /**
+ * O contador nunca foi configurado? (sem cookies, canal nem leitura): quem nunca colocou nada não quer o contador, então
+ * isso NÃO é erro: some o aviso, o chip do cabeçalho e o vermelho. Cookies que já existiram e quebraram continuam sendo erro.
+ * @param {any} [c] contador (GET /api/admin/counter); padrão: o do usuário logado
+ * @returns {boolean}
+ */
+export function counterNeverConfigured(c = state.counter) {
+  if (state.counterOff || !c) return false;
+  const ck = c.cookies;
+  const escolhido = typeof c.channel_override === 'string' && c.channel_override;
+  // qualquer sinal de uso (cookies, canal escolhido ou detectado, uma leitura) mostra que o contador já foi ligado alguma vez
+  return !(ck && ck.configured) && !escolhido && !c.channel && !c.reading;
+}
+
+/**
  * Estado do contador do usuário (para o chip do cabeçalho e para o selo do cartão).
  * @returns {{level: Level, label: string}}
  */
@@ -221,6 +319,7 @@ export function counterService() {
   const c = state.counter;
   if (state.counterOff) return { level: 'off', label: 'desativado' };
   if (!c) return { level: 'off', label: 'sem dados' };
+  if (counterNeverConfigured(c)) return { level: 'off', label: 'não configurado' };
   if (c.auth_state === 'login_required') return { level: 'bad', label: 'pediu login' };
   if (c.auth_state === 'decrypt_failed') return { level: 'bad', label: 'não decifra' };
   if (!c.cookies || !c.cookies.configured) return { level: 'bad', label: 'sem cookies' };

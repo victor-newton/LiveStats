@@ -20,8 +20,9 @@ from pathlib import Path
 _V6_TABLES = frozenset({"live_samples", "set_peaks", "live_reads", "health_minutes", "events"})
 # live_stats: o UPSERT lê a chave do conflito e o worker compara o estado anterior para gerar eventos.
 # As tabelas v6 são lidas pelos UPSERTs, pelas limpezas (`WHERE at < ?`) e pela poda de `events`.
-READ_TABLES = frozenset({"lives", "schema_meta", "live_stats"}) | _V6_TABLES
-WRITE_TABLES = frozenset({"live_stats", "worker_status"}) | _V6_TABLES
+# v18 (D68): `channel_avatar` (foto do canal) e escrita SO por este worker; a api so le.
+READ_TABLES = frozenset({"lives", "schema_meta", "live_stats", "channel_avatar"}) | _V6_TABLES
+WRITE_TABLES = frozenset({"live_stats", "worker_status", "channel_avatar"}) | _V6_TABLES
 
 _READ_COLUMNS = {"sets": frozenset({"id"})}  # tabelas legíveis só em certas colunas (a FK de set_peaks)
 
@@ -340,4 +341,31 @@ def write_status_na_transacao(conn: sqlite3.Connection, status: StatusRow) -> No
             status.version,
             status.mem_bytes,
         ),
+    )
+
+
+# ---------------------------------------------------------------------------- foto do canal (v18, D68)
+
+
+def avatar_fetched_at(conn: sqlite3.Connection) -> dict[tuple[str, str], int]:
+    """(plataforma, ref) -> instante (epoch) da ultima foto guardada; so colunas leves (sem os bytes)."""
+    rows = conn.execute("SELECT platform, ref, fetched_at FROM channel_avatar").fetchall()
+    return {(str(p), str(r)): int(t) for p, r, t in rows}
+
+
+def write_avatar(conn: sqlite3.Connection, platform: str, ref: str, mime: str, data: bytes, sha256: str, at: int) -> None:
+    """Guarda (ou renova) a foto do canal. Quem chama so chega aqui com uma foto valida; falha de busca nunca apaga a anterior."""
+    conn.execute(
+        "INSERT INTO channel_avatar (platform, ref, mime, bytes, sha256, fetched_at) VALUES (?, ?, ?, ?, ?, ?)"
+        " ON CONFLICT(platform, ref) DO UPDATE SET mime = excluded.mime, bytes = excluded.bytes,"
+        " sha256 = excluded.sha256, fetched_at = excluded.fetched_at",
+        (platform, ref, mime, data, sha256, at),
+    )
+
+
+def delete_orphan_avatars(conn: sqlite3.Connection) -> None:
+    """Apaga a foto de canal que nenhuma live usa mais (live removida ou URL trocada)."""
+    conn.execute(
+        "DELETE FROM channel_avatar WHERE NOT EXISTS ("
+        "SELECT 1 FROM lives l WHERE l.platform = channel_avatar.platform AND l.ref = channel_avatar.ref)"
     )

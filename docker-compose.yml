@@ -290,6 +290,48 @@ services:
       retries: 3
       start_period: 30s
 
+  # ---------------------------------------------------------------- worker-monitor (monitor de sinal, D61)
+  worker-monitor:
+    <<: *hardening
+    build:
+      context: .
+      dockerfile: worker_monitor/Dockerfile
+    image: livestats/worker-monitor:local
+    container_name: livestats-worker-monitor
+    user: "10001:10001"
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      DB_PATH: /data/livestats.db
+      MONITOR_RETENTION_DAYS: ${MONITOR_RETENTION_DAYS:-7}   # D61: dias de amostras (uma a cada ~15 s) e eventos (1 a 30)
+      MONITOR_MAX_PROBES: ${MONITOR_MAX_PROBES:-16}          # lives medidas ao mesmo tempo (1 a 32); o resto fica "sem dados"
+      MONITOR_IP_FAMILY: ${MONITOR_IP_FAMILY:-4}             # 4, 6 ou auto: a URL do YouTube e presa a familia IP em que foi resolvida
+      TELEGRAM_BOT_TOKEN_FILE: /run/secrets/telegram_bot_token   # D62: vazio/ausente = alertas por Telegram desligados
+      TELEGRAM_BOT_USERNAME: ${TELEGRAM_BOT_USERNAME:-}          # D62: opcional (@usuario publico do bot); o getMe e a fonte principal
+      TELEGRAM_UTC_OFFSET_MIN: ${TELEGRAM_UTC_OFFSET_MIN:--180}  # D62: fuso das horas nas mensagens (minutos do UTC; -180 = Brasilia)
+      HOME: /home/app
+    # Sem `ports:`: mede o HLS publico (D61) e escreve o resultado no SQLite. Unico secret: o token do bot do Telegram (D62,
+    # opcional; o arquivo existe vazio quando o recurso esta desligado). Egress: so HTTPS para youtube.com (yt-dlp e o CDN do
+    # Google), twitch.tv/ttvnw.net, kick.com/live-video.net e api.telegram.org (o Docker nao filtra por dominio; o codigo so
+    # chama essas URLs).
+    secrets:
+      - telegram_bot_token
+    volumes:
+      - livestats-data:/data
+    networks:
+      - egress                          # so internet; sem acesso a api/web
+    pids_limit: 128
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+      - /home/app:size=32m,uid=10001,gid=10001
+    healthcheck:
+      test: ["CMD", "python", "-m", "worker_monitor.healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
 # -------------------------------------------------------------------- redes
 networks:
   # web <-> api. internal: true => sem rota para fora (a api nao tem internet). Nenhum worker entra aqui.
@@ -340,3 +382,5 @@ secrets:
     file: ./secrets/admin_tls_cert.pem
   admin_tls_key:                        # -> web (chave privada do certificado acima)
     file: ./secrets/admin_tls_key.pem
+  telegram_bot_token:                   # -> worker-monitor (D62; token do bot do Telegram; arquivo vazio = recurso desligado)
+    file: ./secrets/telegram_bot_token.txt

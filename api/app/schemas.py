@@ -309,12 +309,39 @@ class UserUpdate(BaseModel):
         return self
 
 
+class FeaturesUpdate(BaseModel):
+    """D63: subconjunto nao vazio das funcionalidades da conta (chaves fixas; booleano estrito; nulo nao vale)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    contador: StrictBool = None  # type: ignore[assignment]
+    chat: StrictBool = None  # type: ignore[assignment]
+    monitor: StrictBool = None  # type: ignore[assignment]
+    telegram: StrictBool = None  # type: ignore[assignment]
+
+    @model_validator(mode="after")
+    def _at_least_one(self) -> "FeaturesUpdate":
+        if not self.model_fields_set:
+            raise ValueError("Informe ao menos uma funcionalidade")
+        if any(getattr(self, name) is None for name in self.model_fields_set):
+            raise ValueError("Valor nulo nao e permitido")
+        return self
+
+
 class ConfirmBody(BaseModel):
     """Purge e exclusao de conta: o nome de usuario digitado de novo."""
 
     model_config = ConfigDict(extra="forbid")
 
     confirm: Annotated[StrictStr, Field(max_length=64)]
+
+
+class LivesOrder(BaseModel):
+    """D67: a ordem das lives de um conjunto no painel (lista COMPLETA de ids, sem repetir)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    ids: Annotated[list[Annotated[StrictInt, Field(ge=1, le=2_147_483_647)]], Field(min_length=1, max_length=10000)]
 
 
 def sanitize_errors(errors: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -324,3 +351,43 @@ def sanitize_errors(errors: list[dict[str, Any]]) -> list[dict[str, Any]]:
         loc = [part if isinstance(part, (str, int)) else str(part) for part in err.get("loc", ())]
         clean.append({"loc": loc, "msg": str(err.get("msg", "")), "type": str(err.get("type", "value_error"))})
     return clean
+
+
+# D61: limiares do monitor de sinal por conjunto (todos obrigatorios; intervalos iguais aos CHECK de ``monitor_config``).
+class MonitorLimiares(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    bitrate_pct: Annotated[StrictInt, Field(ge=10, le=100)]  # D64: limite de RUIM (abaixo de X % da mediana)
+    bitrate_warn_pct: Annotated[StrictInt, Field(ge=10, le=100)]  # D64: limite de ATENCAO (> bitrate_pct)
+    latency_s: Annotated[StrictInt, Field(ge=1, le=120)]  # limite de ATENCAO (acima de X s)
+    latency_bad_s: Annotated[StrictInt, Field(ge=1, le=240)]  # D64: limite de RUIM (> latency_s)
+    no_signal_s: Annotated[StrictInt, Field(ge=2, le=120)]
+    confirm_s: Annotated[StrictInt, Field(ge=0, le=120)]
+
+    @model_validator(mode="after")
+    def _coerente(self) -> "MonitorLimiares":
+        if self.bitrate_warn_pct <= self.bitrate_pct:
+            raise ValueError("No bitrate, o limite de Atenção precisa ser maior que o de Ruim")
+        if self.latency_bad_s <= self.latency_s:
+            raise ValueError("Na latência, o limite de Ruim precisa ser maior que o de Atenção")
+        return self
+
+
+# D62: regras dos alertas por Telegram de um conjunto (todas obrigatorias; intervalos iguais aos CHECK de ``telegram_config``).
+class TelegramAlertas(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    ativo: StrictBool
+    avisar_atencao: StrictBool  # D64: um interruptor por NIVEL (os limites ficam em MonitorLimiares)
+    avisar_ruim: StrictBool
+    avisar_sem_sinal: StrictBool
+    avisar_recuperacao: StrictBool
+    confirmar_s: Annotated[StrictInt, Field(ge=0, le=300)]  # "esperar antes de avisar"
+    repetir_min: Annotated[StrictInt, Field(ge=0, le=120)]
+    lives_mudas: Annotated[list[Annotated[StrictInt, Field(ge=1, le=2**53)]], Field(max_length=64)]
+
+
+class TelegramTeste(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    conversa: Annotated[StrictInt, Field(ge=1, le=2**53)] | None = None

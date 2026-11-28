@@ -22,7 +22,7 @@ from dataclasses import dataclass, replace
 
 import httpx
 
-from worker_lives import __version__, db, memoria
+from worker_lives import __version__, avatar, db, memoria
 from worker_lives.clock import Clock
 from worker_lives.config import Config
 from worker_lives.leitores import Leitura, LeituraErro, NavegadorKick, ler, novo_cliente
@@ -38,6 +38,7 @@ HEARTBEAT_EVERY = 5.0
 FIRST_JITTER = (0.0, 2.0)  # só no primeiro disparo de cada par, para espalhar a carga
 
 Leitor = Callable[[httpx.Client, str, str, "NavegadorKick | None"], Leitura]
+BuscadorFoto = Callable[[httpx.Client, str, str, "NavegadorKick | None"], avatar.Foto]
 
 
 def backoff_seconds(interval: int, failures: int) -> int:
@@ -75,6 +76,7 @@ class Worker:
         kick: NavegadorKick | None = None,
         rng: random.Random | None = None,
         leitor: Leitor = ler,
+        buscador_foto: BuscadorFoto | None = avatar.buscar,  # None = sem foto (testes que contam pedidos)
         timer: Callable[[], float] = time.monotonic,
     ):
         self.timer = timer  # mede a latência da requisição (D43); injetável nos testes
@@ -84,6 +86,7 @@ class Worker:
         self.client = client or novo_cliente()
         self.rng = rng or random.Random()
         self.leitor = leitor
+        self.buscador_foto = buscador_foto
         self.kick = kick
         if self.kick is None and config.kick_browser:
             from worker_lives.kick_browser import NavegadorKickPlaywright
@@ -107,6 +110,13 @@ class Worker:
         self._saude: dict[int, list[int]] = {}  # minuto -> [leituras, soma_ms, max_ms, ok, erros] (D43)
         self._ultima_limpeza = 0.0
         self._tocados: set[int] = set()  # minutos de saúde a regravar neste passo
+        # D68: foto do canal. Uma thread só, à parte das leituras: nunca atrasa nem bloqueia a leitura das lives.
+        self._pool_foto = ThreadPoolExecutor(max_workers=1, thread_name_prefix="foto")
+        self._foto_em_voo: dict[tuple[str, str], Future] = {}
+        self._foto_fila: queue.Queue[tuple[tuple[str, str], avatar.Foto | None, float]] = queue.Queue()
+        self._foto_pendentes: list[tuple[tuple[str, str], avatar.Foto, float]] = []
+        self._foto_proxima: dict[tuple[str, str], float] = {}  # par -> quando buscar de novo (relógio do worker)
+        self._foto_lida = False
 
     # ------------------------------------------------------------------ ciclo de vida
 
@@ -130,6 +140,7 @@ class Worker:
 
     def close(self) -> None:
         self._pool.shutdown(wait=False, cancel_futures=True)
+        self._pool_foto.shutdown(wait=False, cancel_futures=True)
         self.client.close()
         fechar = getattr(self.kick, "fechar", None)
         if fechar is not None:
@@ -180,6 +191,7 @@ class Worker:
 
         self._recolher(agora)
         gravou = self._gravar(conn, grupos)
+        self._fotos(conn, grupos, agora)
 
         for par, estado in self._pares.items():
             if estado.next_due <= agora and par not in self._em_voo and not self.stop_event.is_set():
@@ -190,6 +202,57 @@ class Worker:
             self._heartbeat(conn, agora)
         proximos = [e.next_due - agora for p, e in self._pares.items() if p not in self._em_voo]
         return max(0.01, min([IDLE_SECONDS, *proximos]))
+
+    # ------------------------------------------------------------------ foto do canal (D68)
+
+    def _fotos(self, conn: sqlite3.Connection, grupos: dict[tuple[str, str], list[int]], agora: float) -> None:
+        """Grava as fotos que as threads já trouxeram e dispara a busca das que venceram (1 por dia por canal; falha: 1 h)."""
+        if not self._foto_lida:  # primeira passada: o que já está guardado só vence 24 h depois da última busca
+            self._foto_lida = True
+            for par, quando in db.avatar_fetched_at(conn).items():
+                self._foto_proxima.setdefault(par, quando + avatar.RENOVAR_SEGUNDOS)
+        while True:
+            try:
+                par, foto, quando = self._foto_fila.get_nowait()
+            except queue.Empty:
+                break
+            self._foto_em_voo.pop(par, None)
+            if foto is None:  # falhou: mantém a anterior e tenta de novo mais tarde
+                self._foto_proxima[par] = quando + avatar.REPETIR_SEGUNDOS
+            else:
+                self._foto_proxima[par] = quando + avatar.RENOVAR_SEGUNDOS
+                self._foto_pendentes.append((par, foto, quando))
+        if self._foto_pendentes:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                for par, foto, quando in self._foto_pendentes:
+                    if par in grupos:  # a live pode ter saído da tabela no meio da busca
+                        db.write_avatar(conn, par[0], par[1], foto.mime, foto.dados, foto.sha256, int(quando))
+            except BaseException:
+                conn.execute("ROLLBACK")
+                raise
+            conn.execute("COMMIT")
+            self._foto_pendentes.clear()
+        for par in list(self._foto_proxima):
+            if par not in grupos:
+                del self._foto_proxima[par]
+        for par in grupos:
+            if self.buscador_foto is None or par in self._foto_em_voo or self.stop_event.is_set():
+                continue
+            if self._foto_proxima.setdefault(par, agora + self.rng.uniform(*FIRST_JITTER)) <= agora:
+                self._foto_em_voo[par] = self._pool_foto.submit(self._buscar_foto, par)
+
+    def _buscar_foto(self, par: tuple[str, str]) -> None:
+        """Roda na thread da foto: só busca (sem banco). Qualquer falha vira 'sem foto nova'; nada vai para o log além do tipo."""
+        foto: avatar.Foto | None = None
+        try:
+            foto = self.buscador_foto(self.client, par[0], par[1], self.kick)
+        except avatar.AvatarErro as exc:
+            log.info("Foto do canal (%s) não atualizada: %s", par[0], exc)
+        except Exception as exc:  # noqa: BLE001 - a thread nunca pode morrer sem devolver o resultado
+            log.warning("Falha inesperada ao buscar a foto (%s)", type(exc).__name__)
+        self._foto_fila.put((par, foto, self.clock.now()))
+        self._acordar.set()
 
     def _ler_em_thread(self, par: tuple[str, str]) -> None:
         """Roda numa thread do pool: só lê (sem banco) e devolve o resultado pela fila."""
@@ -332,6 +395,7 @@ class Worker:
         """Uma vez por minuto: compacta > 24 h, apaga sessões além da retenção, saúde > 2 h e picos > 30 dias."""
         if agora - self._ultima_limpeza < 60:
             return
+        db.delete_orphan_avatars(conn)  # D68: foto de canal que nenhuma live usa mais
         db.cleanup(
             conn, int(agora), day_sp(agora - db.PEAKS_KEEP_DAYS * 86400), self.config.retention_days, full=self._primeira_limpeza
         )

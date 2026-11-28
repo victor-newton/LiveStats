@@ -21,7 +21,8 @@ READ_TABLES = frozenset({"set_chat", "schema_meta"})
 READ_COLUMNS: Mapping[str, frozenset[str]] = {
     "lives": frozenset({"id", "set_id", "platform", "ref", "chat_enabled"}),
     "live_stats": frozenset({"live_id", "status"}),
-    "sets": frozenset({"id"}),
+    "sets": frozenset({"id", "owner_id"}),  # D63: o dono decide se o chat dele esta liberado
+    "users": frozenset({"id", "feat_chat"}),
 }
 WRITE_TABLES = frozenset({"worker_status"})
 
@@ -96,7 +97,8 @@ def read_snapshot(conn: sqlite3.Connection) -> Snapshot:
     rows = conn.execute(
         "SELECT c.set_id, c.enabled, c.hide_commands, c.ignored_users, c.max_rate,"
         " c.theme, c.font_size, c.logo_style, c.name_color, c.lifetime_s, c.show_roles, c.updated_at"
-        " FROM set_chat c JOIN sets s ON s.id = c.set_id ORDER BY c.set_id"
+        " FROM set_chat c JOIN sets s ON s.id = c.set_id JOIN users u ON u.id = s.owner_id"
+        " WHERE u.feat_chat = 1 ORDER BY c.set_id"  # D63: dono sem o recurso 'chat' nao entra (nao coleta e o SSE responde 404)
     ).fetchall()
     for set_id, enabled, hide, ignored, max_rate, *aparencia in rows:
         sets[int(set_id)] = SetChat(
@@ -112,7 +114,8 @@ def read_snapshot(conn: sqlite3.Connection) -> Snapshot:
         for i, s, p, r, ce, st in conn.execute(
             "SELECT l.id, l.set_id, l.platform, l.ref, l.chat_enabled, COALESCE(st.status, '')"
             " FROM lives l LEFT JOIN live_stats st ON st.live_id = l.id"
-            " WHERE l.chat_enabled = 1 ORDER BY l.id"
+            " JOIN sets s ON s.id = l.set_id JOIN users u ON u.id = s.owner_id"
+            " WHERE l.chat_enabled = 1 AND u.feat_chat = 1 ORDER BY l.id"
         ).fetchall()
     )
     return Snapshot(sets=sets, lives=lives)

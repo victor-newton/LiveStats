@@ -16,6 +16,7 @@ from pydantic import BaseModel
 
 from . import db
 from . import audit
+from . import avatar as avatars
 from . import chat as chats
 from . import counter as counters
 from .auth import ABSOLUTE_TTL, MIN_PASSWORD, SESSION_COOKIE, Ctx, InvalidCredentials, LoginBlocked
@@ -28,6 +29,7 @@ from .deps import (
     client_ip,
     get_state,
     parse_json,
+    require_feature,
     read_body,
     require_csrf,
     require_master_only,
@@ -38,7 +40,7 @@ from . import history, memory
 from .fonts import DEFAULT_FONT, FONTS
 from .platforms import detect
 from .users import purge_owner_data
-from .schemas import ChatWrite, ConfirmBody, CounterWrite, LiveCreate, LiveUpdate, LoginRequest, MeUpdate, PasswordChange, SetCreate, SetUpdate
+from .schemas import ChatWrite, ConfirmBody, CounterWrite, LiveCreate, LivesOrder, LiveUpdate, LoginRequest, MeUpdate, PasswordChange, SetCreate, SetUpdate
 
 log = logging.getLogger("livestats.api")
 
@@ -186,7 +188,7 @@ def put_me(
 _ID_MAX = 2_147_483_647
 
 _SET_COLUMNS = "s.id, s.name, s.goal, s.color, s.font, s.text_color, s.position, s.owner_id, u.username AS owner_username"
-_LIVE_COLUMNS = "l.id, l.set_id, l.url, l.platform, l.ref, l.label, l.goal, l.color, l.font, l.text_color, l.position, l.chat_enabled"
+_LIVE_COLUMNS = "l.id, l.set_id, l.url, l.platform, l.ref, l.label, l.goal, l.color, l.font, l.text_color, l.position, l.ui_pos AS pos, l.chat_enabled"
 _STATS_COLUMNS = "live_id, status, title, viewers, likes, updated_at, error_code"
 
 
@@ -200,13 +202,14 @@ def _stats_object(row: sqlite3.Row | None) -> dict[str, Any] | None:
     return {key: row[key] for key in ("status", "title", "viewers", "likes", "updated_at", "error_code")}
 
 
-def _live_admin(row: sqlite3.Row, stats: sqlite3.Row | None) -> dict[str, Any]:
+def _live_admin(row: sqlite3.Row, stats: sqlite3.Row | None, avatar_v: str | None = None) -> dict[str, Any]:
     title = stats["title"] if stats is not None else None
     return {
         **{key: row[key] for key in row.keys()},
         "chat_enabled": bool(row["chat_enabled"]),  # D57
         "display_name": history.display_name(row["platform"], row["ref"], row["label"], title),  # D44: calculado, nunca gravado
         "stats": _stats_object(stats),
+        "avatar_v": avatar_v,  # D68: versao curta da foto do canal (None = sem foto); a imagem vem de /lives/{id}/avatar?v=
     }
 
 
@@ -244,12 +247,15 @@ def read_sets(conn: sqlite3.Connection, owner: int | None = None, only: int | No
         f"SELECT {_SET_COLUMNS} FROM sets s JOIN users u ON u.id = s.owner_id {clause} ORDER BY s.owner_id, s.position, s.id", args
     ).fetchall()
     live_rows = conn.execute(  # noqa: S608
-        f"SELECT {_LIVE_COLUMNS} FROM lives l JOIN sets s ON s.id = l.set_id {clause} ORDER BY l.position, l.id", args
+        f"SELECT {_LIVE_COLUMNS} FROM lives l JOIN sets s ON s.id = l.set_id {clause} ORDER BY l.ui_pos, l.id", args
     ).fetchall()
     stats = {row["live_id"]: row for row in conn.execute(f"SELECT {_STATS_COLUMNS} FROM live_stats").fetchall()}  # noqa: S608
+    fotos = avatars.versions(conn)
     by_set: dict[int, list[dict[str, Any]]] = {}
     for row in live_rows:
-        by_set.setdefault(row["set_id"], []).append(_live_admin(row, stats.get(row["id"])))
+        by_set.setdefault(row["set_id"], []).append(
+            _live_admin(row, stats.get(row["id"]), fotos.get((row["platform"], row["ref"])))
+        )
     chat_on = {row[0] for row in conn.execute("SELECT set_id FROM set_chat WHERE enabled = 1")}
     return [_set_object(row, by_set.get(row["id"], []), row["id"] in chat_on) for row in set_rows]
 
@@ -275,7 +281,7 @@ def _one_live(conn: sqlite3.Connection, ctx: Ctx, live_id: int) -> dict[str, Any
     if row is None:
         raise HTTPException(status_code=404, detail="Live não encontrada")
     stats = conn.execute(f"SELECT {_STATS_COLUMNS} FROM live_stats WHERE live_id = ?", (live_id,)).fetchone()  # noqa: S608
-    return _live_admin(row, stats)
+    return _live_admin(row, stats, avatars.version_of(conn, row["platform"], row["ref"]))
 
 
 def _effective_limits(ctx: Ctx, state: AppState) -> dict[str, int]:
@@ -471,6 +477,7 @@ def _own_set_name(conn: sqlite3.Connection, ctx: Ctx, set_id: int) -> str:
 def get_set_chat(
     set_id: int = Path(ge=1, le=_ID_MAX), ctx: Ctx = Depends(require_session), state: AppState = Depends(get_state)
 ) -> dict[str, Any]:
+    require_feature(ctx.user, "chat")  # D63
     with db.connection(db.open_shared, state.settings.db_path) as conn:
         _own_set_name(conn, ctx, set_id)
         return _chat_response(conn, set_id)
@@ -483,6 +490,7 @@ def put_set_chat(
     raw: bytes = Depends(read_body),
     state: AppState = Depends(get_state),
 ) -> dict[str, Any]:
+    require_feature(ctx.user, "chat")  # D63: antes de olhar o corpo
     body = validate_body(ChatWrite, parse_json(raw))
     changes = {name: getattr(body, name) for name in body.model_fields_set}
     with db.connection(db.open_shared, state.settings.db_path) as conn:
@@ -527,12 +535,13 @@ def post_live(
             used = [r[0] for r in conn.execute("SELECT color FROM lives WHERE set_id = ?", (set_id,))]
             color = body.color or history.next_color(platform, used)
             cur = conn.execute(
-                "INSERT INTO lives (set_id, url, platform, ref, label, goal, color, font, text_color, position, created_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(position), 0) + 1 FROM lives WHERE set_id = ?), ?)",
+                "INSERT INTO lives (set_id, url, platform, ref, label, goal, color, font, text_color, position, ui_pos, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(position), 0) + 1 FROM lives WHERE set_id = ?), "
+                "(SELECT COALESCE(MAX(ui_pos), -1) + 1 FROM lives WHERE set_id = ?), ?)",
                 (
                     set_id, body.url, platform, ref, body.label or "", body.goal,
                     color, body.font or parent["font"], body.text_color or parent["text_color"],
-                    set_id, iso_seconds(state.clock.now()),
+                    set_id, set_id, iso_seconds(state.clock.now()),
                 ),
             )
             name = history.display_name(platform, ref, body.label or "", None)  # type: ignore[arg-type]
@@ -552,6 +561,8 @@ def put_live(
     state: AppState = Depends(get_state),
 ) -> dict[str, Any]:
     body = validate_body(LiveUpdate, parse_json(raw))
+    if body.chat_enabled:  # D63: so ligar a live no chat exige o recurso; desligar sempre pode
+        require_feature(ctx.user, "chat")
     columns, values = _updates(body, ("url", "label", "goal", "color", "font", "text_color", "chat_enabled"))
     new_target: tuple[str, str] | None = None
     if "url" in body.model_fields_set:
@@ -575,6 +586,47 @@ def put_live(
     return {"ok": True, "live": updated}
 
 
+@router.put("/sets/{set_id}/lives/order")
+def put_lives_order(
+    set_id: int = Path(ge=1, le=_ID_MAX),
+    ctx: Ctx = Depends(require_csrf),
+    raw: bytes = Depends(read_body),
+    state: AppState = Depends(get_state),
+) -> dict[str, Any]:
+    """D67: grava a ordem das lives do conjunto SO para o painel (``lives.ui_pos`` 0..n-1, numa transacao).
+
+    ``ids`` e a lista completa das lives do conjunto, sem repetir. Nada que e publico (JSON, overlays, chat, workers) muda de ordem.
+    """
+    body = validate_body(LivesOrder, parse_json(raw))
+    owner = _scope(ctx)
+    with db.connection(db.open_shared, state.settings.db_path) as conn:
+        with db.transaction(conn, immediate=True):
+            name = _own_set_name(conn, ctx, set_id)  # conjunto de outro dono = 404 (D50)
+            current = {r[0] for r in conn.execute("SELECT id FROM lives WHERE set_id = ?", (set_id,))}
+            if len(set(body.ids)) != len(body.ids):
+                raise _field_error("ids", "A lista tem ids repetidos", "duplicate_ids")
+            sent = set(body.ids)
+            extra = sent - current
+            if extra:
+                marks = ",".join("?" * len(extra))
+                foreign = conn.execute(  # noqa: S608 (so marcadores)
+                    f"SELECT 1 FROM lives l JOIN sets s ON s.id = l.set_id WHERE l.id IN ({marks}) AND ? IS NOT NULL AND s.owner_id <> ?",
+                    (*extra, owner, owner),
+                ).fetchone()
+                if foreign is not None:
+                    raise HTTPException(status_code=404, detail="Live não encontrada")  # live de outro dono: 404 (D50), nunca 403
+                raise _field_error("ids", "A lista tem ids que não são deste conjunto", "unknown_ids")
+            if current - sent:
+                raise _field_error("ids", "A lista precisa ter todas as lives do conjunto", "missing_ids")
+            conn.executemany("UPDATE lives SET ui_pos = ? WHERE id = ? AND set_id = ?", [(i, live_id, set_id) for i, live_id in enumerate(body.ids)])
+            audit.record(
+                conn, state.clock.now(), ctx.user.id, ctx.user.username, "lives_reordered", name,
+                f"conjunto {set_id}: {len(body.ids)} lives",
+            )
+        found = _one_set(conn, ctx, set_id)
+    return {"ok": True, "set": found}
+
+
 @router.delete("/lives/{live_id}")
 def delete_live(
     live_id: int = Path(ge=1, le=_ID_MAX),
@@ -593,17 +645,42 @@ def delete_live(
                 raise HTTPException(status_code=404, detail="Live não encontrada")
             conn.execute("DELETE FROM lives WHERE id = ?", (live_id,))
             db.compact_live_positions(conn, found["set_id"])  # D44: 1..n sem buracos
+            db.compact_ui_pos(conn, found["set_id"])  # D67: ordem do painel sem buracos
             name = history.display_name(found["platform"], found["ref"], found["label"], None)
             history.record_event(conn, state.clock.now(), "info", "live_deleted", f"Live apagada: {name}", live_id=live_id)
             audit.record(conn, state.clock.now(), ctx.user.id, ctx.user.username, "live_deleted", name, f"id {live_id}")
     return {"ok": True}
 
 
+@router.get("/lives/{live_id}/avatar")
+def get_live_avatar(
+    request: Request,
+    live_id: int = Path(ge=1, le=_ID_MAX),
+    ctx: Ctx = Depends(require_session),
+    state: AppState = Depends(get_state),
+) -> Response:
+    """D68: foto do canal da live (copia guardada pelo worker-lives). Isolamento por dono (D50): live de outro dono = 404, como
+    se nao existisse; o mestre ve tudo. 404 tambem sem foto. ETag = sha256 da imagem; ``If-None-Match`` igual => 304."""
+    owner = _scope(ctx)
+    with db.connection(db.open_shared, state.settings.db_path) as conn:
+        row = conn.execute(
+            "SELECT a.mime, a.bytes, a.sha256 FROM lives l JOIN sets s ON s.id = l.set_id "
+            "JOIN channel_avatar a ON a.platform = l.platform AND a.ref = l.ref "
+            "WHERE l.id = ? AND (? IS NULL OR s.owner_id = ?)",
+            (live_id, owner, owner),
+        ).fetchone()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Foto não encontrada", headers={"Cache-Control": "no-store"})
+    headers = {"Cache-Control": "private, max-age=3600", "ETag": f'"{row["sha256"]}"', "X-Content-Type-Options": "nosniff"}
+    if avatars.etag_matches(request.headers.get("if-none-match"), row["sha256"]):
+        return Response(status_code=304, headers=headers)
+    return Response(content=bytes(row["bytes"]), media_type=row["mime"], headers=headers)
+
+
 # ---------------------------------------------------------------------------- contador do dono (D51) e canal detectado (D38)
 def _my_counter(conn: sqlite3.Connection, ctx: Ctx) -> sqlite3.Row:
     """O contador do usuario logado (cada usuario so enxerga o proprio). ``has_counter = 0`` -> 403 ``counter_disabled``."""
-    if not ctx.user.has_counter:
-        raise ApiError(403, "O contador de inscritos não está habilitado para esta conta", "counter_disabled")
+    require_feature(ctx.user, "contador")  # D63: has_counter e a chave 'contador' (403 counter_disabled)
     row = counters.counter_of_owner(conn, ctx.user.id)
     if row is None:
         raise HTTPException(status_code=404, detail="Contador não encontrado")
