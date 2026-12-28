@@ -1,11 +1,11 @@
--- LiveStats - esquema SQLite COMPARTILHADO (versao 19)
+-- LiveStats - esquema SQLite COMPARTILHADO (versao 21)
 -- Contrato T1 (revisado no V0, correcao C1; versao 2 = D34/C10: slots ganha goal e color; versao 3 = D35/C11: tabela settings e slots ganha font e text_color; versao 4 = D37/C14: cookie_sets ganha source e renewed_from; versao 5 = D38/D40: sets/lives/channel_info no lugar de slots, live_stats por live, settings sem channel_id, worker_status com blocked/parse_error/not_found; versao 6 = D43/D44: historico, saude e eventos, e position das lives 1..n). Somente leitura para T2-T7: qualquer mudanca passa por nova versao do contrato.
 -- Arquivo: /data/livestats.db (modo WAL), no volume livestats-data, montado em api, worker-lives e worker-inscritos.
 -- Este arquivo NAO contem estado de admin: sessoes e tentativas de login ficam em outro banco
 -- (db/admin_schema.sql -> /admin-state/admin.db), em volume montado SOMENTE na api.
 -- Quem aplica este arquivo: SOMENTE o container api, na subida, de forma idempotente
 -- (CREATE ... IF NOT EXISTS / INSERT OR IGNORE). Bancos criados na versao 1 sao migrados pela api na subida
--- (api/app/db.py: ALTER TABLE so se a coluna faltar; schema_version 1/2/3 -> 4 -> 5 -> 6 -> 7 -> 8 (D48-D51: usuarios, donos, contador por usuario) -> 9 (D54: counters.channel_override) -> 10 (D57: chat unificado: lives.chat_enabled, set_chat e worker_status aceita 'chat') -> 11 (D61: monitor de sinal: monitor_config/live/samples/events e worker_status aceita 'monitor') -> 12 (D62: alertas por Telegram: telegram_bot/links/codes/config/live_mute/state/outbox) -> 13 (D63: funcionalidades por usuario: users.feat_chat/feat_monitor/feat_telegram; quem ja existia fica com tudo ligado) -> 14 (D64: monitor_config.bitrate_warn_pct/latency_bad_s e telegram_config.on_warn/on_bad: limites de Atencao e Ruim num lugar so, e o Telegram escolhe so o que avisa) -> 15 (D65: monitor_live.renovada_em: quando o canal passou a medir uma live nova) -> 16 (D66: Telegram por CONJUNTO: telegram_links(chat_id, set_id) e telegram_codes.set_id; conversa privada vira uma ligacao por conjunto do dono, grupo e removido); -> 17 (D67: ordem das lives so no painel) -> 18 (D68: channel_avatar) -> 19 (D72: visual de cada overlay guardado: modelos e nome da meta em sets/lives, modelo e cor em counters, chat com 16 temas e fonte/cores/hora); slots com URL viram o conjunto Principal; settings e worker_status sao reconstruidas; nada se perde). Os workers esperam a tabela schema_meta existir
+-- (api/app/db.py: ALTER TABLE so se a coluna faltar; schema_version 1/2/3 -> 4 -> 5 -> 6 -> 7 -> 8 (D48-D51: usuarios, donos, contador por usuario) -> 9 (D54: counters.channel_override) -> 10 (D57: chat unificado: lives.chat_enabled, set_chat e worker_status aceita 'chat') -> 11 (D61: monitor de sinal: monitor_config/live/samples/events e worker_status aceita 'monitor') -> 12 (D62: alertas por Telegram: telegram_bot/links/codes/config/live_mute/state/outbox) -> 13 (D63: funcionalidades por usuario: users.feat_chat/feat_monitor/feat_telegram; quem ja existia fica com tudo ligado) -> 14 (D64: monitor_config.bitrate_warn_pct/latency_bad_s e telegram_config.on_warn/on_bad: limites de Atencao e Ruim num lugar so, e o Telegram escolhe so o que avisa) -> 15 (D65: monitor_live.renovada_em: quando o canal passou a medir uma live nova) -> 16 (D66: Telegram por CONJUNTO: telegram_links(chat_id, set_id) e telegram_codes.set_id; conversa privada vira uma ligacao por conjunto do dono, grupo e removido); -> 17 (D67: ordem das lives so no painel) -> 18 (D68: channel_avatar) -> 19 (D72: visual de cada overlay guardado: modelos e nome da meta em sets/lives, modelo e cor em counters, chat com 16 temas e fonte/cores/hora); -> 20 (D74: monitor do encoder: encoder_pin/encoder/encoder_reading escritas pela api; encoder_state/samples/events so pelo worker-monitor; monitor_config.lost_warn_pct/lost_bad_pct) -> 21 (D74: a medicao por plataforma foi removida; saem monitor_live/samples/events, telegram_live_mute/state e as colunas monitor_config.latency_s/latency_bad_s; no_signal_s passa a ter padrao e minimo 15); slots com URL viram o conjunto Principal; settings e worker_status sao reconstruidas; nada se perde). Os workers esperam a tabela schema_meta existir
 -- e nunca criam nem alteram tabelas.
 -- Colunas e tabelas em ingles; os nomes dos campos do JSON publico (portugues) sao os de /inscritos.json.
 
@@ -22,7 +22,7 @@ CREATE TABLE IF NOT EXISTS schema_meta (
     value TEXT NOT NULL
 ) STRICT;
 
-INSERT OR IGNORE INTO schema_meta (key, value) VALUES ('schema_version', '19');
+INSERT OR IGNORE INTO schema_meta (key, value) VALUES ('schema_version', '21');
 
 ------------------------------------------------------------------------
 -- v8 (D48/D50/D51): usuarios, donos e contador por usuario. A SENHA nao fica aqui (admin.db, credentials).
@@ -354,59 +354,22 @@ CREATE TABLE IF NOT EXISTS events (
 CREATE INDEX IF NOT EXISTS events_at_idx ON events(at);
 
 ------------------------------------------------------------------------
--- v11 (D61): monitor de sinal das lives (worker-monitor). Mede o HLS publico de cada live ao vivo, sem decodificar video.
--- Estados: bom | atencao | ruim | sem_sinal | sem_dados (nao foi possivel medir; diferente de sem_sinal).
--- monitor_config : limiares por conjunto (escrita so pela api; sem linha = padroes: Ruim abaixo de 60 % e Atencao abaixo de 80 % do bitrate; Atencao acima de 10 s e Ruim acima de 20 s de latencia; sem sinal 8 s; confirmar 10 s).
--- monitor_live   : estado atual de cada live monitorada (UPSERT pelo worker; a linha some quando a live deixa de estar ao_vivo).
--- monitor_samples: uma amostra a cada ~15 s por live (ts em epoch s UTC); retencao MONITOR_RETENTION_DAYS (padrao 7 dias).
--- monitor_events : so TRANSICOES de estado (tipo = estado novo); mesma retencao e no maximo 1000 por live.
--- Nada aqui guarda URL assinada nem token.
+-- v11 (D61), reduzido pelo D74 (v21): limiares do monitor por conjunto. A medicao por plataforma (monitor_live/samples/events e as
+-- colunas de latencia) foi removida; hoje so o monitor do encoder (encoder_*, abaixo) usa estes limiares.
+-- monitor_config : limiares por conjunto (escrita so pela api; sem linha = padroes: Ruim abaixo de 60 % e Atencao abaixo de 80 % do bitrate; sem sinal 15 s (minimo 15); confirmar 10 s; frames perdidos 1 % / 5 %).
+-- Retencao das amostras e eventos dos aparelhos: MONITOR_RETENTION_DAYS (padrao 7 dias).
 ------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS monitor_config (
     set_id         INTEGER PRIMARY KEY REFERENCES sets(id) ON DELETE CASCADE,
     bitrate_pct    INTEGER NOT NULL DEFAULT 60 CHECK (bitrate_pct BETWEEN 10 AND 100),
-    latency_s      INTEGER NOT NULL DEFAULT 10 CHECK (latency_s BETWEEN 1 AND 120),
-    no_signal_s    INTEGER NOT NULL DEFAULT 8 CHECK (no_signal_s BETWEEN 2 AND 120),
+    no_signal_s    INTEGER NOT NULL DEFAULT 15 CHECK (no_signal_s BETWEEN 15 AND 120),
     confirm_s      INTEGER NOT NULL DEFAULT 10 CHECK (confirm_s BETWEEN 0 AND 120),
     updated_at     INTEGER NOT NULL,
     bitrate_warn_pct INTEGER NOT NULL DEFAULT 80 CHECK (bitrate_warn_pct BETWEEN 10 AND 100),
-    latency_bad_s  INTEGER NOT NULL DEFAULT 20 CHECK (latency_bad_s BETWEEN 1 AND 240)
+    lost_warn_pct  REAL    NOT NULL DEFAULT 1 CHECK (lost_warn_pct BETWEEN 0 AND 100),   -- v20 (D74): frames perdidos acima disto = Atencao
+    lost_bad_pct   REAL    NOT NULL DEFAULT 5 CHECK (lost_bad_pct BETWEEN 0 AND 100)     -- v20 (D74): acima disto = Ruim (maior que o de Atencao)
 ) STRICT;
 
-CREATE TABLE IF NOT EXISTS monitor_live (
-    live_id          INTEGER PRIMARY KEY REFERENCES lives(id) ON DELETE CASCADE,
-    estado           TEXT    NOT NULL CHECK (estado IN ('bom', 'atencao', 'ruim', 'sem_sinal', 'sem_dados')),
-    bitrate_kbps     INTEGER CHECK (bitrate_kbps IS NULL OR bitrate_kbps >= 0),         -- ultima medida (1 segmento)
-    bitrate_avg_kbps INTEGER CHECK (bitrate_avg_kbps IS NULL OR bitrate_avg_kbps >= 0), -- media movel dos ultimos 4 trechos
-    nominal_kbps     INTEGER CHECK (nominal_kbps IS NULL OR nominal_kbps >= 0),         -- teto de referencia (BANDWIDTH da variante)
-    latency_s        REAL,
-    fps              REAL,
-    res              TEXT CHECK (res IS NULL OR length(res) <= 20),
-    detalhe          TEXT NOT NULL DEFAULT '' CHECK (length(detalhe) <= 200),
-    updated_at       INTEGER NOT NULL,
-    renovada_em      INTEGER                                                            -- D65: quando o canal passou a medir uma live nova (NULL = nunca)
-) STRICT;
-
-CREATE TABLE IF NOT EXISTS monitor_samples (
-    live_id      INTEGER NOT NULL REFERENCES lives(id) ON DELETE CASCADE,
-    ts           INTEGER NOT NULL,
-    bitrate_kbps INTEGER CHECK (bitrate_kbps IS NULL OR bitrate_kbps >= 0),   -- suavizado (media dos ultimos 4 trechos)
-    latency_s    REAL,
-    fps          REAL,
-    res          TEXT CHECK (res IS NULL OR length(res) <= 20),
-    estado       TEXT NOT NULL CHECK (estado IN ('bom', 'atencao', 'ruim', 'sem_sinal', 'sem_dados')),
-    PRIMARY KEY (live_id, ts)
-) STRICT, WITHOUT ROWID;
-
-CREATE TABLE IF NOT EXISTS monitor_events (
-    id      INTEGER PRIMARY KEY AUTOINCREMENT,
-    live_id INTEGER NOT NULL REFERENCES lives(id) ON DELETE CASCADE,
-    ts      INTEGER NOT NULL,
-    tipo    TEXT    NOT NULL CHECK (tipo IN ('bom', 'atencao', 'ruim', 'sem_sinal', 'sem_dados')),
-    detalhe TEXT    NOT NULL DEFAULT '' CHECK (length(detalhe) <= 200)
-) STRICT;
-CREATE INDEX IF NOT EXISTS monitor_events_live_idx ON monitor_events(live_id, ts);
-CREATE INDEX IF NOT EXISTS monitor_events_ts_idx ON monitor_events(ts);
 
 ------------------------------------------------------------------------
 -- v12 (D62): alertas do monitor por Telegram e comando /status. UM bot do servidor; o token vive so no worker-monitor
@@ -418,9 +381,7 @@ CREATE INDEX IF NOT EXISTS monitor_events_ts_idx ON monitor_events(ts);
 --                     (chat_id, set_id); owner_id e o dono do conjunto (D50/D63).
 -- telegram_codes    : so o hash (sha256) do codigo LS-XXXX, o dono, o CONJUNTO, a validade (10 min) e o uso (uso unico).
 -- telegram_config   : regras por conjunto (escrita so pela api; sem linha = desligado).
--- telegram_live_mute: lives que NAO avisam (sem linha = avisa).
--- telegram_state    : por live, o ultimo monitor_events ja tratado e o aviso em aberto (para a mensagem de volta ao normal) e o
---                     ultimo aviso enviado (cooldown). Escrita so pelo worker.
+-- (v21, D74: telegram_live_mute e telegram_state, por live, foram removidas; o estado dos avisos agora fica em encoder_state.)
 -- telegram_outbox   : mensagens a entregar (alertas e testes). Linhas 'enviado'/'erro' de teste ficam 1 h para o painel ler.
 ------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS telegram_bot (
@@ -465,19 +426,6 @@ CREATE TABLE IF NOT EXISTS telegram_config (
     on_bad      INTEGER NOT NULL DEFAULT 1 CHECK (on_bad IN (0, 1))
 ) STRICT;
 
-CREATE TABLE IF NOT EXISTS telegram_live_mute (
-    live_id INTEGER PRIMARY KEY REFERENCES lives(id) ON DELETE CASCADE
-) STRICT;
-
-CREATE TABLE IF NOT EXISTS telegram_state (
-    live_id       INTEGER PRIMARY KEY REFERENCES lives(id) ON DELETE CASCADE,
-    last_event_id INTEGER NOT NULL DEFAULT 0,
-    alert_tipo    TEXT    CHECK (alert_tipo IS NULL OR alert_tipo IN ('atencao', 'ruim', 'sem_sinal')),
-    alert_since   INTEGER,
-    notified_tipo TEXT,
-    notified_at   INTEGER
-) STRICT;
-
 CREATE TABLE IF NOT EXISTS telegram_outbox (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
     owner_id   INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -492,3 +440,79 @@ CREATE TABLE IF NOT EXISTS telegram_outbox (
     set_id     INTEGER REFERENCES sets(id) ON DELETE CASCADE
 ) STRICT;
 CREATE INDEX IF NOT EXISTS telegram_outbox_estado_idx ON telegram_outbox(estado, proxima_em);
+
+------------------------------------------------------------------------
+-- v20 (D74): monitor do ENCODER. Um programa Windows consulta OBS/vMix/Blackmagic e envia leituras a api com o PIN do conjunto.
+-- encoder_pin    : um PIN por conjunto; so o SHA-256 do PIN normalizado (escrita so pela api).
+-- encoder        : aparelho (key estavel gerada pelo programa) dentro do conjunto; aparece na primeira leitura aceita (api).
+-- encoder_reading: ultima leitura crua do aparelho (api).
+-- encoder_state / encoder_samples / encoder_events: escritos SO pelo worker-monitor (avaliacao a cada 2 s). Em encoder_state ficam
+--                  tambem as colunas do aviso por Telegram (ultimo evento tratado, aviso em aberto, ultimo aviso enviado).
+-- Retencao igual a do monitor por plataforma (MONITOR_RETENTION_DAYS). Nada aqui guarda senha, chave de transmissao nem URL.
+------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS encoder_pin (
+    set_id     INTEGER PRIMARY KEY REFERENCES sets(id) ON DELETE CASCADE,
+    pin_hash   TEXT    NOT NULL UNIQUE CHECK (length(pin_hash) = 64),
+    created_at INTEGER NOT NULL,
+    created_by INTEGER NOT NULL
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS encoder (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    set_id          INTEGER NOT NULL REFERENCES sets(id) ON DELETE CASCADE,
+    key             TEXT    NOT NULL CHECK (length(key) BETWEEN 8 AND 64),
+    kind            TEXT    NOT NULL CHECK (kind IN ('obs', 'vmix', 'blackmagic')),
+    name            TEXT    NOT NULL CHECK (length(name) BETWEEN 1 AND 60),
+    label           TEXT    NOT NULL DEFAULT '' CHECK (length(label) <= 60),
+    program_version TEXT    NOT NULL DEFAULT '' CHECK (length(program_version) <= 32),
+    created_at      INTEGER NOT NULL,
+    last_seen_at    INTEGER NOT NULL,
+    UNIQUE (set_id, key)
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS encoder_reading (
+    encoder_id     INTEGER PRIMARY KEY REFERENCES encoder(id) ON DELETE CASCADE,
+    ts             INTEGER NOT NULL,
+    situacao       TEXT    NOT NULL CHECK (situacao IN ('transmitindo', 'parado', 'conectando', 'interrompido', 'senha_recusada', 'ws_desligado', 'inacessivel')),
+    bitrate_kbps   INTEGER CHECK (bitrate_kbps IS NULL OR bitrate_kbps BETWEEN 0 AND 200000),
+    lost_pct       REAL    CHECK (lost_pct IS NULL OR lost_pct BETWEEN 0 AND 100),
+    congestion_pct REAL    CHECK (congestion_pct IS NULL OR congestion_pct BETWEEN 0 AND 100),
+    fps            REAL    CHECK (fps IS NULL OR fps BETWEEN 0 AND 240),
+    cache_pct      REAL    CHECK (cache_pct IS NULL OR cache_pct BETWEEN 0 AND 100),
+    detalhe        TEXT    NOT NULL DEFAULT '' CHECK (length(detalhe) <= 200),
+    received_at    INTEGER NOT NULL
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS encoder_state (
+    encoder_id    INTEGER PRIMARY KEY REFERENCES encoder(id) ON DELETE CASCADE,
+    estado        TEXT    NOT NULL CHECK (estado IN ('bom', 'atencao', 'ruim', 'sem_sinal', 'sem_dados', 'inativa')),
+    detalhe       TEXT    NOT NULL DEFAULT '' CHECK (length(detalhe) <= 200),
+    updated_at    INTEGER NOT NULL,
+    last_event_id INTEGER NOT NULL DEFAULT 0,
+    alert_tipo    TEXT    CHECK (alert_tipo IS NULL OR alert_tipo IN ('atencao', 'ruim', 'sem_sinal')),
+    alert_since   INTEGER,
+    notified_tipo TEXT,
+    notified_at   INTEGER
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS encoder_samples (
+    encoder_id     INTEGER NOT NULL REFERENCES encoder(id) ON DELETE CASCADE,
+    ts             INTEGER NOT NULL,
+    estado         TEXT    NOT NULL CHECK (estado IN ('bom', 'atencao', 'ruim', 'sem_sinal', 'sem_dados', 'inativa')),
+    bitrate_kbps   INTEGER CHECK (bitrate_kbps IS NULL OR bitrate_kbps >= 0),
+    lost_pct       REAL,
+    congestion_pct REAL,
+    fps            REAL,
+    cache_pct      REAL,
+    PRIMARY KEY (encoder_id, ts)
+) STRICT, WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS encoder_events (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    encoder_id INTEGER NOT NULL REFERENCES encoder(id) ON DELETE CASCADE,
+    ts         INTEGER NOT NULL,
+    tipo       TEXT    NOT NULL CHECK (tipo IN ('bom', 'atencao', 'ruim', 'sem_sinal', 'sem_dados', 'inativa')),
+    detalhe    TEXT    NOT NULL DEFAULT '' CHECK (length(detalhe) <= 200)
+) STRICT;
+CREATE INDEX IF NOT EXISTS encoder_events_idx ON encoder_events(encoder_id, ts);
+CREATE INDEX IF NOT EXISTS encoder_events_ts_idx ON encoder_events(ts);

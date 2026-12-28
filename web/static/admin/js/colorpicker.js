@@ -86,7 +86,7 @@ function panel(label, getColor, apply) {
     class: 'cp-hue', role: 'slider', tabindex: '0', 'aria-label': `${label}: matiz`, 'aria-valuemin': '0', 'aria-valuemax': '360',
   }, hueThumb);
   const hex = /** @type {HTMLInputElement} */ (h('input', {
-    type: 'text', class: 'cp-hex', maxlength: 9, spellcheck: 'false', autocomplete: 'off', 'aria-label': `${label}: código #RRGGBB`,
+    type: 'text', class: 'cp-hex', maxlength: 32, spellcheck: 'false', autocomplete: 'off', 'aria-label': `${label}: código #RRGGBB`,
   }));
   const chip = h('span', { class: 'cp-chip', 'aria-hidden': 'true' });
   const sw = h('div', { class: 'swatches', role: 'group', 'aria-label': 'Cores sugeridas' });
@@ -211,7 +211,7 @@ export function colorField(label, value, onChange) {
   }, h('span', { class: 'cp-chip', 'aria-hidden': 'true' })));
   const chip = /** @type {HTMLElement} */ (trigger.firstElementChild);
   const text = /** @type {HTMLInputElement} */ (h('input', {
-    type: 'text', value: start, maxlength: 9, spellcheck: 'false', autocomplete: 'off', class: 'hex', 'aria-label': `${label}: código #RRGGBB`,
+    type: 'text', value: start, maxlength: 32, spellcheck: 'false', autocomplete: 'off', class: 'hex', 'aria-label': `${label}: código #RRGGBB`,
   }));
   /** @type {ReturnType<typeof panel> | null} */
   let pnl = null;

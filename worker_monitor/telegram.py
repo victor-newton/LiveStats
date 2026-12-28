@@ -13,7 +13,7 @@ SO aquele conjunto; as ligacoes de uma conversa se somam; ``/status``, ``/conjun
 conversa (nunca um conjunto nao ligado, nem do mesmo dono).
 
 Fluxo: ``getUpdates`` (long polling, ``allowed_updates=["message"]``) -> comandos ``/start CODIGO``, ``/status``, ``/conjuntos``, ``/parar``;
-a cada 5 s ``alertas()`` olha os eventos novos de ``monitor_events`` (aviso só em transição confirmada) e enfileira em
+a cada 5 s ``alertas()`` olha os eventos novos dos aparelhos (``encoder_events``; aviso só em transição confirmada) e enfileira em
 ``telegram_outbox``; ``entregar()`` envia a fila com limite de ritmo e espera quando o Telegram pede (429).
 """
 
@@ -56,13 +56,12 @@ CODE_FAIL_LIMIT = (20, 600.0)  # no máximo 20 códigos errados em 10 min no tot
 MAX_ATTEMPTS = 5
 ESTADOS_RUINS = ("atencao", "ruim", "sem_sinal")
 EMOJI = {"bom": "🟢", "atencao": "🟡", "ruim": "🔴", "sem_sinal": "⚫", "sem_dados": "⚪"}
-PLATAFORMA = {"youtube": "YouTube", "twitch": "Twitch", "kick": "Kick"}
-STALE_S = 30  # medição mais velha que isso = "sem dados" no /status (mesma regra do painel)
+STALE_S = 30  # estado do aparelho mais velho que isso = "sem dados" no /status (mesma regra do painel)
 
 AJUDA = (
     "Comandos do LiveStats:\n"
     "/start CÓDIGO: ligar um conjunto a esta conversa (o código está na tela Alertas por Telegram daquele conjunto)\n"
-    "/status: como estão as lives dos conjuntos ligados a esta conversa\n"
+    "/status: como estão os aparelhos dos conjuntos ligados a esta conversa\n"
     "/conjuntos: quais conjuntos estão ligados a esta conversa\n"
     "/parar: escolher quais conjuntos desligar (/parar 2, /parar todos)"
 )
@@ -135,32 +134,31 @@ def formatar_bitrate(kbps: int | None) -> str:
     return f"{kbps / 1000:.1f} Mbps".replace(".", ",") if kbps >= 1000 else f"{kbps} kbps"
 
 
-def nome_da_live(platform: str, ref: str, label: str, title: str | None) -> str:
-    if label:
-        return label
-    if platform == "youtube" and title and title.strip():
-        return title.strip()[:40]
-    return ref
-
-
 def hora(t: int, deslocamento_min: int, segundos: bool = False) -> str:
     return time.strftime("%H:%M:%S" if segundos else "%H:%M", time.gmtime(t + deslocamento_min * 60))
 
 
-def texto_alerta(tipo: str, plataforma: str, nome: str, conjunto: str, motivo: str, desde: str) -> str:
-    titulo = {"atencao": "Atenção", "ruim": "Sinal ruim", "sem_sinal": "Sem sinal"}[tipo]
-    linhas = [f"{EMOJI[tipo]} {titulo} — {PLATAFORMA.get(plataforma, plataforma)} · {nome}", f"Conjunto: {conjunto}"]
+def texto_alerta_encoder(tipo: str, conjunto: str, nome: str, motivo: str, desde: str, ultimo_sinal: str = "") -> str:
+    """D74: aviso de um APARELHO (encoder), com o nome dele entre aspas."""
+    if tipo == "sem_sinal":
+        linhas = [f'{EMOJI[tipo]} {conjunto} — "{nome}" parou de enviar dados']
+        linhas.append(
+            (f"Último sinal às {ultimo_sinal}. " if ultimo_sinal else "") + "Pode ser o programa fechado, o computador desligado ou a internet."
+        )
+        return "\n".join(linhas)
+    titulo = {"atencao": "Atenção", "ruim": "Ruim"}[tipo]
+    linhas = [f'{EMOJI[tipo]} {conjunto} — "{nome}" em estado {titulo}']
     if motivo:
         linhas.append(motivo)
     linhas.append(f"Desde {desde}")
     return "\n".join(linhas)
 
 
-def texto_recuperacao(tipo: str, plataforma: str, nome: str, segundos: int) -> str:
+def texto_recuperacao_encoder(tipo: str, conjunto: str, nome: str, segundos: int) -> str:
     minutos = segundos // 60
     dur = f"{minutos} min" if minutos >= 1 else "menos de 1 min"
-    como = {"sem_sinal": "sem sinal", "ruim": "com o sinal ruim", "atencao": "com o sinal em atenção"}[tipo]
-    return f"🟢 {PLATAFORMA.get(plataforma, plataforma)} · {nome}: sinal normal de novo\nFicou {dur} {como}."
+    como = {"sem_sinal": "sem enviar dados", "ruim": "em estado Ruim", "atencao": "em estado Atenção"}[tipo]
+    return f'🟢 {conjunto} — "{nome}" voltou ao normal\nFicou {dur} {como}.'
 
 
 def _limpar(texto: str, limite: int) -> str:
@@ -433,45 +431,43 @@ class Telegram:
         quando = "ligado a esta conversa" if novo else "já estava ligado a esta conversa"
         await self.responder(
             chat_id,
-            f"Conjunto {nome_conjunto} {quando}.\nEsta conversa tem {quantos}. Use /status para ver as lives, /conjuntos para listar e /parar para desligar.",
+            f"Conjunto {nome_conjunto} {quando}.\nEsta conversa tem {quantos}. Use /status para ver os aparelhos, /conjuntos para listar e /parar para desligar.",
         )
 
     # ------------------------------------------------------------------ /status
     def montar_status(self, set_ids: list[int], t: int) -> str:
-        """Status SO dos conjuntos informados (os ligados a conversa que perguntou), agrupado por conjunto na ordem da ligacao."""
+        """Status SO dos conjuntos informados (os ligados a conversa que perguntou): os aparelhos de cada um, na ordem da ligacao."""
         assert self.conn is not None
         marcas = ",".join("?" * len(set_ids))
         rows = self.conn.execute(
-            "SELECT s.id AS set_id, s.name, l.platform, l.ref, l.label, st.status, st.title, m.estado, m.bitrate_avg_kbps,"
-            " m.latency_s, m.fps, m.detalhe, m.updated_at FROM lives l JOIN sets s ON s.id = l.set_id"  # noqa: S608 (só "?" montados)
-            " LEFT JOIN live_stats st ON st.live_id = l.id LEFT JOIN monitor_live m ON m.live_id = l.id"
-            f" WHERE s.id IN ({marcas}) ORDER BY s.id, l.position, l.id",
+            "SELECT s.id, s.name, e.name, st.estado, st.detalhe, st.updated_at, r.received_at, r.bitrate_kbps, r.fps"  # noqa: S608 (só "?" montados)
+            " FROM encoder e JOIN sets s ON s.id = e.set_id LEFT JOIN encoder_state st ON st.encoder_id = e.id"
+            f" LEFT JOIN encoder_reading r ON r.encoder_id = e.id WHERE s.id IN ({marcas}) ORDER BY s.id, e.id",
             set_ids,
         ).fetchall()
         conjuntos: dict[int, list] = {}
         for r in rows:
             conjuntos.setdefault(r[0], []).append(r)
         linhas: list[str] = []
-        for lives in (conjuntos[i] for i in set_ids if i in conjuntos):
-            no_ar = [r for r in lives if r[5] == "ao_vivo"]
-            if not no_ar:
-                continue
-            linhas.append(f"{_limpar(lives[0][1], 60)} · {len(no_ar)} de {len(lives)} lives no ar")
-            for r in no_ar[:40]:
+        for aparelhos in (conjuntos[i] for i in set_ids if i in conjuntos):
+            linhas.append(f"{_limpar(aparelhos[0][1], 60)} · {len(aparelhos)} {'aparelho' if len(aparelhos) == 1 else 'aparelhos'}")
+            for r in aparelhos[:40]:
                 linhas.append(self._linha_status(r, t))
         if not linhas:
-            linhas.append("Nenhuma live ao vivo agora.")
+            linhas.append("Nenhum aparelho cadastrado nos conjuntos ligados a esta conversa.")
         linhas.append(f"Atualizado às {hora(t, self.config.utc_offset_min)}")
         return "\n".join(linhas)
 
     def _linha_status(self, r: sqlite3.Row | tuple, t: int) -> str:
-        _, _, plataforma, ref, label, _, title, estado, bitrate, latencia, fps, detalhe, atualizado = r
-        quem = f"{PLATAFORMA.get(plataforma, plataforma)} · {_limpar(nome_da_live(plataforma, ref, label, title), 40)}"
+        _, _, nome, estado, detalhe, atualizado, _recebida, bitrate, fps = r
+        quem = _limpar(nome, 40)
         if estado is None or t - atualizado > STALE_S or estado == "sem_dados":
             return f"{EMOJI['sem_dados']} {quem} — sem dados no momento"
+        if estado == "inativa":
+            return f"{EMOJI['sem_dados']} {quem} — sem transmitir"
         if estado == "sem_sinal":
-            return f"{EMOJI['sem_sinal']} {quem} — sem sinal" + (f" ({detalhe})" if detalhe else "")
-        partes = [formatar_bitrate(bitrate), f"{latencia:.1f} s".replace(".", ",") if latencia is not None else "?"]
+            return f"{EMOJI['sem_sinal']} {quem} — parou de enviar dados" + (f" ({detalhe})" if detalhe else "")
+        partes = [formatar_bitrate(bitrate)]
         if fps is not None:
             partes.append(f"{round(fps)} fps")
         motivo = f" ({detalhe})" if detalhe and estado != "bom" else ""
@@ -479,61 +475,64 @@ class Telegram:
 
     # ------------------------------------------------------------------ alertas (transição confirmada, cooldown, recuperação)
     def alertas(self) -> None:
+        """D74: os avisos são só dos aparelhos (a medição por plataforma foi removida)."""
         assert self.conn is not None
-        t = int(self.now())
-        self.conn.execute(
-            "INSERT OR IGNORE INTO telegram_state (live_id, last_event_id)"
-            " SELECT l.id, COALESCE((SELECT MAX(e.id) FROM monitor_events e WHERE e.live_id = l.id AND e.ts < ?), 0) FROM lives l",
-            (t - 30,),  # lives que já tinham histórico antes de existir estado não reenviam o passado
-        )
+        self.alertas_encoder(int(self.now()))
+
+    # ------------------------------------------------------------------ alertas dos aparelhos (D74)
+    def alertas_encoder(self, t: int) -> None:
+        """Confirmar antes de avisar, cooldown e aviso de volta ao normal, por APARELHO, com o nome dele."""
+        assert self.conn is not None
         rows = self.conn.execute(
-            "SELECT l.id, l.platform, l.ref, l.label, s.name, s.owner_id, COALESCE(c.enabled, 0), COALESCE(c.on_warn, 0),"
-            " COALESCE(c.on_bad, 1), COALESCE(c.on_nosignal, 1), COALESCE(c.on_recovery, 1), COALESCE(c.confirm_s, 10),"
-            " COALESCE(c.cooldown_min, 5), (mu.live_id IS NOT NULL), st.last_event_id, st.alert_tipo, st.alert_since,"
-            " st.notified_tipo, st.notified_at, ls.title, (u.feat_telegram = 1 AND u.feat_monitor = 1), l.set_id"
-            " FROM lives l JOIN sets s ON s.id = l.set_id JOIN users u ON u.id = s.owner_id JOIN telegram_state st ON st.live_id = l.id"
-            " LEFT JOIN telegram_config c ON c.set_id = l.set_id LEFT JOIN telegram_live_mute mu ON mu.live_id = l.id"
-            " LEFT JOIN live_stats ls ON ls.live_id = l.id"
-            " WHERE EXISTS (SELECT 1 FROM monitor_events e WHERE e.live_id = l.id AND e.id > st.last_event_id)"
+            "SELECT e.id, e.name, s.name, s.owner_id, COALESCE(c.enabled, 0), COALESCE(c.on_warn, 0), COALESCE(c.on_bad, 1),"
+            " COALESCE(c.on_nosignal, 1), COALESCE(c.on_recovery, 1), COALESCE(c.confirm_s, 10), COALESCE(c.cooldown_min, 5),"
+            " st.last_event_id, st.alert_tipo, st.alert_since, st.notified_tipo, st.notified_at,"
+            " (u.feat_telegram = 1 AND u.feat_monitor = 1), e.set_id, r.received_at"
+            " FROM encoder e JOIN sets s ON s.id = e.set_id JOIN users u ON u.id = s.owner_id JOIN encoder_state st ON st.encoder_id = e.id"
+            " LEFT JOIN telegram_config c ON c.set_id = e.set_id LEFT JOIN encoder_reading r ON r.encoder_id = e.id"
+            " WHERE EXISTS (SELECT 1 FROM encoder_events v WHERE v.encoder_id = e.id AND v.id > st.last_event_id)"
         ).fetchall()
         for r in rows:
             try:
-                self._tratar(r, t)
+                self._tratar_encoder(r, t)
             except sqlite3.Error as exc:
-                log.warning("telegram: falha ao tratar alertas (%s)", type(exc).__name__)
+                log.warning("telegram: falha ao tratar alertas de aparelho (%s)", type(exc).__name__)
 
-    def _tratar(self, r: tuple, t: int) -> None:
+    def _tratar_encoder(self, r: tuple, t: int) -> None:
         assert self.conn is not None
-        (live_id, plat, ref, label, conjunto, owner, ativo, on_warn, on_bad, on_sem, on_rec, confirmar, repetir, muda,
-         ultimo, alert_tipo, alert_desde, notif_tipo, notif_em, title, liberado, set_id) = r
+        (enc_id, enc_nome, conjunto, owner, ativo, on_warn, on_bad, on_sem, on_rec, confirmar, repetir, ultimo, alert_tipo,
+         alert_desde, notif_tipo, notif_em, liberado, set_id, recebida_em) = r
         eventos = self.conn.execute(
-            "SELECT id, ts, tipo, detalhe FROM monitor_events WHERE live_id = ? AND id > ? ORDER BY id", (live_id, ultimo)
+            "SELECT id, ts, tipo, detalhe FROM encoder_events WHERE encoder_id = ? AND id > ? ORDER BY id", (enc_id, ultimo)
         ).fetchall()
-        ev_id, ev_ts, tipo, detalhe = eventos[-1]  # os anteriores foram superados antes de valer (só o mais novo conta)
-        nome = _limpar(nome_da_live(plat, ref, label, title), 40)
-        # D66: so as conversas ligadas a ESTE conjunto
+        ev_id, ev_ts, tipo, detalhe = eventos[-1]
+        nome = _limpar(enc_nome, 60)
+        nome_conj = _limpar(conjunto, 60)
         links = [int(x[0]) for x in self.conn.execute("SELECT chat_id FROM telegram_links WHERE set_id = ? ORDER BY id", (set_id,))]
         novo = {"alert_tipo": alert_tipo, "alert_desde": alert_desde, "notif_tipo": notif_tipo, "notif_em": notif_em}
         mensagens: list[str] = []
-        if not ativo or muda or not liberado:  # D63: dono sem o recurso = regra desligada (consome o evento, nao avisa)
-            novo["alert_tipo"] = novo["alert_desde"] = None  # regra desligada: consome o evento e esquece o aviso em aberto
+        if not ativo or not liberado:
+            novo["alert_tipo"] = novo["alert_desde"] = None
         elif tipo in ESTADOS_RUINS:
             if t < ev_ts + confirmar:
-                return  # ainda dentro do tempo de confirmação: espera sem consumir o evento
-            atual = self.conn.execute("SELECT estado FROM monitor_live WHERE live_id = ?", (live_id,)).fetchone()
-            categoria = {"sem_sinal": on_sem, "ruim": on_bad, "atencao": on_warn}[tipo]  # D64: um interruptor por NIVEL
+                return
+            atual = self.conn.execute("SELECT estado FROM encoder_state WHERE encoder_id = ?", (enc_id,)).fetchone()
+            categoria = {"sem_sinal": on_sem, "ruim": on_bad, "atencao": on_warn}[tipo]
             em_cooldown = notif_tipo == tipo and notif_em is not None and t - notif_em < repetir * 60
             if atual is not None and atual[0] == tipo and categoria and links and not em_cooldown:
                 motivo = detalhe.split(": ", 1)[1] if ": " in detalhe else ""
-                mensagens.append(texto_alerta(tipo, plat, nome, _limpar(conjunto, 60), motivo, hora(ev_ts, self.config.utc_offset_min, True)))
+                ultimo_sinal = hora(recebida_em, self.config.utc_offset_min, True) if recebida_em is not None else ""
+                mensagens.append(
+                    texto_alerta_encoder(tipo, nome_conj, nome, motivo, hora(ev_ts, self.config.utc_offset_min, True), ultimo_sinal)
+                )
                 if novo["alert_tipo"] is None:
                     novo["alert_desde"] = ev_ts
                 novo["alert_tipo"], novo["notif_tipo"], novo["notif_em"] = tipo, tipo, t
         elif tipo == "bom":
             if alert_tipo is not None and on_rec and links:
-                mensagens.append(texto_recuperacao(alert_tipo, plat, nome, max(0, ev_ts - (alert_desde or ev_ts))))
+                mensagens.append(texto_recuperacao_encoder(alert_tipo, nome_conj, nome, max(0, ev_ts - (alert_desde or ev_ts))))
             novo["alert_tipo"] = novo["alert_desde"] = None
-        # 'sem_dados' não muda nada: só consome o evento
+        # 'sem_dados' e 'inativa' nao mudam o aviso em aberto: so consomem o evento
         self.conn.execute("BEGIN IMMEDIATE")
         try:
             for chat_id in links if mensagens else []:
@@ -543,8 +542,8 @@ class Telegram:
                         (owner, chat_id, set_id, texto, t),
                     )
             self.conn.execute(
-                "UPDATE telegram_state SET last_event_id = ?, alert_tipo = ?, alert_since = ?, notified_tipo = ?, notified_at = ? WHERE live_id = ?",
-                (ev_id, novo["alert_tipo"], novo["alert_desde"], novo["notif_tipo"], novo["notif_em"], live_id),
+                "UPDATE encoder_state SET last_event_id = ?, alert_tipo = ?, alert_since = ?, notified_tipo = ?, notified_at = ? WHERE encoder_id = ?",
+                (ev_id, novo["alert_tipo"], novo["alert_desde"], novo["notif_tipo"], novo["notif_em"], enc_id),
             )
         except BaseException:
             self.conn.execute("ROLLBACK")

@@ -176,13 +176,13 @@ export function renderSetTabs() {
     }));
   }
   const resumo = resumoOf(/** @type {number} */ (from.setId));
-  const atencao = !!(resumo && Array.isArray(resumo.lives) && resumo.lives.some((/** @type {any} */ l) => SINAL_RUIM.has(l.estado)));
+  const atencao = !!(resumo && Array.isArray(resumo.encoders) && resumo.encoders.some((/** @type {any} */ l) => SINAL_RUIM.has(l.estado)));
   for (const b of nav.querySelectorAll('.set-tab')) {
     const el = /** @type {HTMLElement} */ (b);
     if (el.dataset.scr === from.screen) el.setAttribute('aria-current', 'page'); else el.removeAttribute('aria-current');
     if (el.dataset.scr === 'monitor') {
       let dot = el.querySelector('.st-dot');
-      if (atencao && !dot) el.append(h('span', { class: 'st-dot', role: 'img', 'aria-label': 'há live com o sinal em atenção' }));
+      if (atencao && !dot) el.append(h('span', { class: 'st-dot', role: 'img', 'aria-label': 'há aparelho com o sinal em atenção' }));
       if (!atencao && dot) dot.remove();
     }
   }

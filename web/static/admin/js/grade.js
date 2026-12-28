@@ -34,7 +34,7 @@ export function linhasDe(n, max) {
  * @returns {number}
  */
 export function colunasPara(largura, teto = 3, minItem = 0) {
-  // `minItem` (px): grupos de cartões pequenos (ex.: o "Sinal das transmissões", numa coluna estreita) cabem lado a lado
+  // `minItem` (px): grupos de cartões pequenos (ex.: cartões numa coluna estreita) cabem lado a lado
   // em contêineres menores que 560/900 px; a conta vira "quantos cartões de minItem cabem" (gap de 10 px).
   const porLargura = minItem > 0
     ? Math.max(1, Math.floor((largura + 10) / (minItem + 10)))

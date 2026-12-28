@@ -9,7 +9,7 @@ import { attachHover } from './charts.js';
 
 /** Largura padrão do desenho (viewBox) quando quem chama não mede a caixa. */
 const DEFAULT_W = 600;
-const PAD_L = 44;
+const PAD_L = 60; // cabe o maior rótulo do eixo ("12,5 Mbps")
 const PAD_R = 8;
 const PAD_T = 8;
 const PAD_B = 4;

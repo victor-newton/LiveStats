@@ -148,6 +148,7 @@ services:
       PUBLIC_ADMIN_URL: ${PUBLIC_ADMIN_URL:-}        # endereco externo do painel, mostrado na tela Conta (D49)
       MASTER_ALLOW_CIDRS: ${MASTER_ALLOW_CIDRS:-}    # opcional: IPv4/CIDR que podem logar como mestre e usar /api/admin/master (D48)
       MAX_SETS_TOTAL: ${MAX_SETS_TOTAL:-200}         # tetos gerais do sistema (D50)
+      MAX_ENCODERS_PER_SET: ${MAX_ENCODERS_PER_SET:-30}  # D74: aparelhos por conjunto no monitor do encoder
       MAX_LIVES_TOTAL: ${MAX_LIVES_TOTAL:-1000}
       USER_POOL_SIZE: ${USER_POOL_SIZE:-1}           # so para o painel mestre exibir o pool (o worker-inscritos usa o mesmo valor; D51)
       USER_COUNTER_INTERVAL: ${USER_COUNTER_INTERVAL:-60}
@@ -290,7 +291,7 @@ services:
       retries: 3
       start_period: 30s
 
-  # ---------------------------------------------------------------- worker-monitor (monitor de sinal, D61)
+  # ---------------------------------------------------------------- worker-monitor (monitor dos aparelhos do encoder e alertas por Telegram, D61/D74)
   worker-monitor:
     <<: *hardening
     build:
@@ -304,17 +305,15 @@ services:
         condition: service_healthy
     environment:
       DB_PATH: /data/livestats.db
-      MONITOR_RETENTION_DAYS: ${MONITOR_RETENTION_DAYS:-7}   # D61: dias de amostras (uma a cada ~15 s) e eventos (1 a 30)
-      MONITOR_MAX_PROBES: ${MONITOR_MAX_PROBES:-16}          # lives medidas ao mesmo tempo (1 a 32); o resto fica "sem dados"
-      MONITOR_IP_FAMILY: ${MONITOR_IP_FAMILY:-4}             # 4, 6 ou auto: a URL do YouTube e presa a familia IP em que foi resolvida
+      MONITOR_RETENTION_DAYS: ${MONITOR_RETENTION_DAYS:-7}   # D61: dias de amostras dos aparelhos (uma a cada ~15 s) e eventos (1 a 30)
+      MONITOR_IP_FAMILY: ${MONITOR_IP_FAMILY:-4}             # 4, 6 ou auto: familia IP das conexoes com o Telegram
       TELEGRAM_BOT_TOKEN_FILE: /run/secrets/telegram_bot_token   # D62: vazio/ausente = alertas por Telegram desligados
       TELEGRAM_BOT_USERNAME: ${TELEGRAM_BOT_USERNAME:-}          # D62: opcional (@usuario publico do bot); o getMe e a fonte principal
       TELEGRAM_UTC_OFFSET_MIN: ${TELEGRAM_UTC_OFFSET_MIN:--180}  # D62: fuso das horas nas mensagens (minutos do UTC; -180 = Brasilia)
       HOME: /home/app
-    # Sem `ports:`: mede o HLS publico (D61) e escreve o resultado no SQLite. Unico secret: o token do bot do Telegram (D62,
-    # opcional; o arquivo existe vazio quando o recurso esta desligado). Egress: so HTTPS para youtube.com (yt-dlp e o CDN do
-    # Google), twitch.tv/ttvnw.net, kick.com/live-video.net e api.telegram.org (o Docker nao filtra por dominio; o codigo so
-    # chama essas URLs).
+    # Sem `ports:`: avalia os aparelhos do encoder (D74) e escreve o resultado no SQLite; a medicao por plataforma foi removida.
+    # Unico secret: o token do bot do Telegram (D62, opcional; o arquivo existe vazio quando o recurso esta desligado).
+    # Egress: so HTTPS para api.telegram.org (o Docker nao filtra por dominio; o codigo so chama essa URL).
     secrets:
       - telegram_bot_token
     volumes:

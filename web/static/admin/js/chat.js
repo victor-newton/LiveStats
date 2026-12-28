@@ -6,7 +6,8 @@
 // servidor só entra por textContent/atributos; cor, fonte e rotação por CSSOM (CSP).
 
 import { api } from './api.js';
-import { h, s, setStyle } from './h.js';
+import { h, s, setStyle, icon } from './h.js';
+import { collapse } from './collapse.js';
 import { dropdown } from './dropdown.js';
 import { infoTip } from './infotip.js';
 import { write, requestRefresh, sessionLost } from './net.js';
@@ -367,6 +368,18 @@ export function initChat() {
   const field = (/** @type {string} */ label, /** @type {HTMLElement} */ control, /** @type {string} */ extra = '') => h('div', { class: `chat-f ${extra}`.trim() }, h('span', { class: 'chat-fl', text: label }), control);
   const switchRow = (/** @type {string} */ title, /** @type {string} */ sub, /** @type {HTMLElement} */ sw) => h('div', { class: 'chat-f' }, h('div', { class: 'chat-togg' }, h('span', null, title, h('small', { text: sub })), sw));
 
+  // filtros avançados num bloco recolhível: limite de mensagens, ignorar usuários, esconder comandos
+  const avanc = collapse(h('div', { class: 'chat-av' },
+    switchRow('Esconder comandos', 'mensagens que começam com !', R.cmd),
+    h('div', { class: 'chat-f' },
+      h('label', { for: 'chatRate' }, 'Limite de mensagens por segundo ', R.rateOut), R.rate,
+      h('span', { class: 'hint', text: 'Em chat muito rápido, moderador, VIP, inscrito e membro passam na frente; o excesso é descartado.' })),
+    h('div', { class: 'chat-f' }, h('label', { for: 'chatIgn', text: 'Ignorar usuários (bots)' }), R.tags, R.ign)), 'chatAvancado');
+  const avToggle = h('button', { type: 'button', class: 'btn btn-ghost chat-av-t', id: 'chatAvToggle' }, h('span', { text: 'Filtros avançados' }), icon('down', 12));
+  avanc.bind(avToggle);
+  avToggle.addEventListener('click', () => avanc.set(!avanc.isOpen()));
+  R.avanc = avanc;
+
   R.root = h('div', { class: 'card glow-card acc-indigo b-wide chat-card', id: 'cardChat', hidden: true },
     h('div', { class: 'card-title' }, 'Chat do conjunto',
       infoTip('O overlay junta, num lugar só, o chat das lives marcadas abaixo, com o ícone de cada plataforma ao lado do nome. As mensagens não ficam guardadas.', { label: 'Sobre o chat do conjunto' })),
@@ -374,7 +387,8 @@ export function initChat() {
     h('div', { class: 'chat-sec' }, h('div', { class: 'chat-sec-t' }, 'Lives que entram no chat', R.count), R.picks, R.noLives),
     h('hr', { class: 'chat-hr' }),
     h('div', { class: 'chat-sec' }, h('div', { class: 'chat-sec-t' }, 'Tema', R.themeName),
-      h('div', { class: 'chat-tema-grid' }, R.gallery, R.previa)),
+      // a prévia (coluna da direita) fica fixa ao longo do tema E da aparência: dá para ver o efeito de cada ajuste
+      h('div', { class: 'chat-tema-grid' }, h('div', { class: 'chat-esq' }, R.gallery,
     h('hr', { class: 'chat-hr' }),
     h('div', { class: 'chat-sec' },
       h('div', { class: 'chat-sec-t', text: 'Aparência e filtros' }),
@@ -387,11 +401,7 @@ export function initChat() {
         field('Ícone da plataforma', R.logo.root),
         field('Cor do nome', R.cor.root),
         switchRow('Mostrar cargos', 'mod, vip, inscrito, membro', R.roles),
-        switchRow('Esconder comandos', 'mensagens que começam com !', R.cmd),
-        h('div', { class: 'chat-f w2' },
-          h('label', { for: 'chatRate' }, 'Limite de mensagens por segundo ', R.rateOut), R.rate,
-          h('span', { class: 'hint', text: 'Em chat muito rápido, moderador, VIP, inscrito e membro passam na frente; o excesso é descartado.' })),
-        h('div', { class: 'chat-f w2' }, h('label', { for: 'chatIgn', text: 'Ignorar usuários (bots)' }), R.tags, R.ign))),
+        h('div', { class: 'chat-f w2 chat-av-box' }, avToggle, avanc.root)))), R.previa)),
     h('hr', { class: 'chat-hr' }),
     h('div', { class: 'chat-foot' }, R.linkHost, R.saved, R.save),
     R.err,

@@ -47,9 +47,10 @@ function construirCarrossel(container, texto) {
  * Carrossel ligado a um container. `mostrar(texto)` aceita só dígitos e separadores
  * (ex.: "1.234" ou "1.000/10.000"); texto igual ao atual não faz nada.
  * @param {HTMLElement} container
+ * @param {boolean} [semAnimacao] prévias do painel: vai direto ao valor final, sem rolar (os overlays reais animam)
  * @returns {{mostrar: (texto: string) => void}}
  */
-export function criarCarrossel(container) {
+export function criarCarrossel(container, semAnimacao = false) {
   /** @type {string | null} */
   let valorAtual = null;
 
@@ -91,7 +92,9 @@ export function criarCarrossel(container) {
   return {
     mostrar(texto) {
       if (!texto || texto === valorAtual) return;
-      if (valorAtual === null) {
+      if (semAnimacao) {
+        construirCarrossel(container, texto); // já posiciona cada dígito no valor, sem transição
+      } else if (valorAtual === null) {
         // Primeira exibição: os dígitos "rolam" de 0 até o valor, escalonados.
         construirCarrossel(container, texto);
         const inners = /** @type {NodeListOf<HTMLElement>} */ (container.querySelectorAll('.digito-inner'));

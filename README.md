@@ -14,7 +14,7 @@ Estatísticas de lives do **YouTube**, da **Twitch** e do **Kick** reunidas em c
 - **Contador de inscritos:** o número de inscritos do seu canal do YouTube, em JSON e num overlay animado.
 - **Meta de likes na mão:** um lápis ao lado dos likes troca a meta em dois toques, com atalhos (+5 mil, dobrar, próxima redonda) e Desfazer.
 - **Link da coordenação:** um link que você envia a quem coordena a transmissão: sem conta, a pessoa vê a prévia do overlay ao vivo e muda só a meta (e, se você liberar, cores e fonte) do seu conjunto.
-- **Monitor de sinal:** bitrate, latência e saúde de cada transmissão (o que o público recebe), com gráficos, eventos, limites de Atenção e Ruim que você ajusta e uma **tela cheia** com o gráfico de constância para deixar na régie.
+- **Monitor do encoder:** um programa para Windows lê os seus **OBS, vMix e Blackmagic** pela rede e envia ao painel com o PIN do conjunto. Bitrate, frames perdidos, congestão e cache por aparelho (o vMix só informa se está transmitindo), com gráficos, eventos, limites que você ajusta e uma **tela cheia** para deixar na régie. [Baixar a versão mais nova](https://github.com/victor-newton/LiveStats/releases/latest/download/LiveStatsEncoder.zip).
 - **Alertas por Telegram:** um bot avisa quando o sinal piora e responde `/status`; cada conjunto tem o seu código, então um grupo só recebe os conjuntos ligados a ele.
 - **Painel feito para o celular e para o computador:** o Início lista os conjuntos (os ao vivo primeiro), cada conjunto tem abas fixas, sem rolagem lateral, e gráficos que no computador respondem ao mouse e no celular ao toque. Foto do canal ao lado do logo da plataforma e ordem das lives por arrastar e soltar.
 - **Ajuda dentro do painel:** a página `/tutorial` abre sem login, com índice por funcionalidade, telas reais e mini animações do passo a passo.
@@ -28,10 +28,10 @@ Os prints usam dados de exemplo (canais e nomes fictícios).
 
 | | |
 |---|---|
-| ![Início](docs/imagens/visao-geral.png)<br>**Início:** os conjuntos ao vivo em cartões, do maior público para o menor, e o contador de inscritos. | ![Conjunto](docs/imagens/conjunto.png)<br>**Dentro de um conjunto:** quatro números, gráfico de público, bitrate e latência, e a tabela de lives com sinal. |
+| ![Início](docs/imagens/visao-geral.png)<br>**Início:** os conjuntos ao vivo em cartões, do maior público para o menor, e o contador de inscritos. | ![Conjunto](docs/imagens/conjunto.png)<br>**Dentro de um conjunto:** quatro números, gráfico de público e a tabela de lives. |
 | ![Meta de likes](docs/imagens/meta-lapis.png)<br>**Lápis da meta:** troca a meta de likes com atalhos e Desfazer. | ![Link da coordenação](docs/imagens/link-coordenacao.png)<br>**Link da coordenação:** o que a pessoa pode mudar, por quanto tempo e quem recebeu. |
-| ![Coordenação](docs/imagens/coordenacao.png)<br>**Tela da coordenação:** prévia do overlay ao vivo, rascunho e "Aplicar no ar". | ![Sinal em tela cheia](docs/imagens/sinal-tela-cheia.png)<br>**Sinal em tela cheia:** estado, bitrate, latência e constância de cada live. |
-| ![Sinal](docs/imagens/monitor.png)<br>**Sinal:** números, gráficos, eventos e limites. | ![Alertas por Telegram](docs/imagens/alertas-telegram.png)<br>**Alertas por Telegram:** código por conjunto, comandos e regras de aviso. |
+| ![Coordenação](docs/imagens/coordenacao.png)<br>**Tela da coordenação:** prévia do overlay ao vivo, rascunho e "Aplicar no ar". | ![Sinal em tela cheia](docs/imagens/sinal-tela-cheia.png)<br>**Sinal em tela cheia:** estado, bitrate e frames perdidos de cada aparelho. |
+| ![Sinal](docs/imagens/monitor.png)<br>**Sinal:** PIN, aparelhos, gráficos, eventos e limites. | ![Alertas por Telegram](docs/imagens/alertas-telegram.png)<br>**Alertas por Telegram:** código por conjunto, comandos e regras de aviso. |
 | ![Contador](docs/imagens/inscritos.png)<br>**Contador de inscritos:** cookies do Studio, canal e overlay. | ![Chat](docs/imagens/chat-conjunto.png)<br>**Chat unificado:** liga as lives e escolhe o tema. |
 
 **Overlays para o OBS e o vMix**

@@ -289,10 +289,12 @@ export function lineChart(svg, points, opts) {
   }
   const withSec = opts.stepS < 60;
   const longSpan = points[n - 1].at - points[0].at > 20 * 3600;  // D59: sessão de mais de 20 h mostra o dia
-  for (let k = 0; k <= 5; k++) {
-    const i = Math.round((k / 5) * (n - 1));
+  // rótulos do eixo X: no máximo 5 e ~96 px entre um e outro (no celular sobram 3, sem juntar os horários)
+  const marcas = Math.min(5, Math.max(1, Math.floor(iw / 96)));
+  for (let k = 0; k <= marcas; k++) {
+    const i = Math.round((k / marcas) * (n - 1));
     svg.appendChild(s('text', {
-      x: x(i), y: H - 8, 'text-anchor': k === 0 ? 'start' : k === 5 ? 'end' : 'middle', text: longSpan ? dayHm(points[i].at) : hhmm(points[i].at, withSec),
+      x: x(i), y: H - 8, 'text-anchor': k === 0 ? 'start' : k === marcas ? 'end' : 'middle', text: longSpan ? dayHm(points[i].at) : hhmm(points[i].at, withSec),
     }));
   }
   const pv = pathOf(v, x, yv);
@@ -534,8 +536,12 @@ export function sparkline(svg, vals, color, animate) {
   const H = 70;
   svg.replaceChildren();
   if (vals.length < 2) return;
-  const max = Math.max(...vals);
-  const min = Math.min(...vals) * 0.96;
+  // escala ao intervalo dos dados (com folga), não a zero: 753.861 com +7.800 em 7 dias ainda mostra a subida
+  const lo = Math.min(...vals);
+  const hi = Math.max(...vals);
+  const pad = (hi - lo) * 0.15 || Math.abs(hi) * 0.02 || 1;
+  const max = hi + pad;
+  const min = lo - pad;
   const x = (/** @type {number} */ i) => (i / (vals.length - 1)) * W;
   const y = (/** @type {number} */ q) => H - 4 - ((q - min) / (max - min || 1)) * (H - 10);
   const d = pathOf(vals, x, y);

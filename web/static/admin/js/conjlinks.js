@@ -5,6 +5,7 @@
 // Dados do servidor só entram por textContent.
 
 import { byId } from './dom.js';
+import { fmtDec } from './util.js';
 import { h } from './h.js';
 import { crumbs } from './nav.js';
 import { linkItem, toast } from './ui.js';
@@ -75,7 +76,7 @@ export function initLinks() {
   equilibrar(R.dados);
   byId('scr-links').replaceChildren(
     h('div', { class: 'head' }, h('div', null, R.crumbs, h('h1', { text: 'Links do conjunto' }),
-      h('p', { class: 'hint', text: 'Somam todas as lives do conjunto. O botão Visual muda a aparência do overlay; o link continua o mesmo. Os links de cada live ficam na Visão geral.' }))),
+      h('p', { class: 'hint', text: 'Somam todas as lives do conjunto. O botão Visual muda a aparência do overlay; o link continua o mesmo. O visual do chat fica na aba Chat (botão Abrir no Chat). Os links de cada live ficam na Visão geral.' }))),
     h('div', { class: 'card vp-secao', id: 'cardLinks' },
       h('div', { class: 'vp-secao-h' }, h('h2', { text: 'Overlays' }), h('span', { class: 'hint', text: 'para o OBS e o vMix' })),
       R.overlays),
@@ -158,7 +159,8 @@ function desenhar(set, plataformas) {
   ];
   if (hasFeature('chat') && set.chat && set.chat.enabled) {
     const link = linkItem('Overlay do chat', `${base}${set.chat.overlay}`, 'vp-link');
-    link.insertBefore(botaoVisual('Overlay do chat', () => go({ screen: 'chat', setId: set.id, focus: null })), link.lastElementChild);
+    link.insertBefore(botaoVisual('Overlay do chat', () => go({ screen: 'chat', setId: set.id, focus: null }), { rotulo: 'Abrir no Chat', icone: 'out' }), link.lastElementChild);
+    if (link.lastElementChild) link.lastElementChild.classList.add('btn-primary'); // Copiar cheio, como nos outros cartões de overlay
     const cfg = chatCfg.get(set.id);
     if (!cfg) lerChat(set.id);
     cards.push(h('div', { class: 'vp-card', 'data-overlay': 'chat' },
@@ -183,7 +185,7 @@ function desenhar(set, plataformas) {
     titulo: 'JSON do conjunto',
     descricao: 'A soma das lives do conjunto, mais a lista de cada live.',
     url: `${base}/conjuntos/${set.id}.json`,
-    campos: [['likes_total', fmt(t.likes)], ['viewers_total', fmt(t.viewers)], ['goal', fmt(meta)], ['progress', progresso === null ? '—' : `${Math.round(progresso * 100)}%`]],
+    campos: [['likes_total', fmt(t.likes)], ['viewers_total', fmt(t.viewers)], ['goal', fmt(meta)], ['progress', progresso === null ? '—' : `${fmtDec(progresso * 100)}%`]],
     exemplo: {
       id: set.id, name: set.name, viewers_total: t.viewers, likes_total: t.likes, goal: meta, progress: progresso,
       color: set.color, font: set.font, text_color: set.text_color, model_likes: set.model_likes ?? 'padrao', model_views: set.model_views ?? 'padrao',

@@ -48,6 +48,7 @@ class Settings:
     live_interval: int = 10
     public_admin_url: str | None = None
     history_retention_days: int = 14  # D59
+    max_encoders_per_set: int = 30  # D74: aparelhos (encoders) por conjunto; o 31o e recusado
 
     def __repr__(self) -> str:  # nunca imprimir segredos
         return "Settings(...)"
@@ -187,4 +188,5 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         live_interval=_load_int(env, "LIVE_INTERVAL", 10, 1, 3600),
         public_admin_url=_load_url(env, "PUBLIC_ADMIN_URL"),
         history_retention_days=_load_int(env, "HISTORY_RETENTION_DAYS", 14, 1, 90),
+        max_encoders_per_set=_load_int(env, "MAX_ENCODERS_PER_SET", 30, 1, 200),
     )

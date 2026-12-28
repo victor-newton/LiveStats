@@ -23,18 +23,25 @@ let carregando = null;
 /** @type {any} */
 let M = null;
 
+/** O modelos.css (uma vez só); se falhar (429/queda), tenta de novo sozinho, mesmo que o modelos.js já tenha chegado. */
+function carregarCss(vez = 1) {
+  if (document.querySelector('link[data-modelos]')) return;
+  const link = document.createElement('link');
+  link.rel = 'stylesheet';
+  link.href = CSS_MODELOS;
+  link.dataset.modelos = '1';
+  link.addEventListener('error', () => {
+    link.remove();
+    if (vez < TENTATIVAS) window.setTimeout(() => carregarCss(vez + 1), TENTAR_DE_NOVO_MS);
+  });
+  document.head.append(link);
+}
+
 /** @returns {Promise<any>} o módulo modelos.js (uma vez só) */
 export function carregarModelos() {
+  carregarCss();
   if (M) return Promise.resolve(M);
   if (!carregando) {
-    if (!document.querySelector('link[data-modelos]')) {
-      const link = document.createElement('link');
-      link.rel = 'stylesheet';
-      link.href = CSS_MODELOS;
-      link.dataset.modelos = '1';
-      link.addEventListener('error', () => link.remove()); // 429/queda: o próximo pedido tenta de novo
-      document.head.append(link);
-    }
     // o navegador guarda a FALHA de um módulo por endereço: cada nova tentativa usa um endereço próprio
     const url = tentativa === 0 ? JS_MODELOS : `${JS_MODELOS}${JS_MODELOS.includes('?') ? '&' : '?'}r=${tentativa}`;
     tentativa += 1;
@@ -124,6 +131,7 @@ function desenharOverlay(escala, metrica, vis, valores) {
   const m = M.criarModelo(escala, metrica, {
     modelo: vis.model, fonte: vis.font, cor: safeColor(vis.color, '#FF0033').toUpperCase(),
     texto: safeColor(vis.text_color, '#FFFFFF').toUpperCase(), nome: metrica === 'likes' ? vis.goal_name : '',
+    semAnimacao: true, // prévia/miniatura: o número já aparece no valor final
   });
   m.mostrar(val);
 }
@@ -169,6 +177,7 @@ export function cartaoOverlay(o) {
   const link = linkItem(o.titulo, o.url, 'vp-link', o.comIcone === true);
   const botao = botaoVisual(o.titulo, o.onVisual);
   link.insertBefore(botao, link.lastElementChild);
+  if (link.lastElementChild) link.lastElementChild.classList.add('btn-primary'); // Copiar: a ação mais usada, com o peso de botão cheio
   return h('div', { class: 'vp-card', 'data-overlay': o.metrica },
     h('div', { class: 'vp-card-h' }, h('b', { text: o.titulo }), chip),
     palco('vp-mini', o.metrica, o.visual, o.valores, 0.5),
@@ -176,11 +185,14 @@ export function cartaoOverlay(o) {
 }
 
 /**
- * Botão "Visual" (abre o editor). @param {string} titulo @param {() => void} acao
+ * Botão "Visual" (abre o editor). Com `rotulo`/`icone` vira outro botão honesto (ex.: "Abrir no Chat", que leva a outra aba).
+ * @param {string} titulo @param {() => void} acao @param {{rotulo?: string, icone?: string}} [opcoes]
  * @returns {HTMLElement}
  */
-export function botaoVisual(titulo, acao) {
-  const b = h('button', { type: 'button', class: 'btn vp-btn', 'aria-label': `Visual de ${titulo}` }, icon('paint', 15), h('span', { text: 'Visual' }));
+export function botaoVisual(titulo, acao, opcoes = {}) {
+  const rotulo = opcoes.rotulo || 'Visual';
+  const b = h('button', { type: 'button', class: 'btn vp-btn', 'aria-label': opcoes.rotulo ? `${rotulo}: ${titulo}` : `Visual de ${titulo}` },
+    icon(opcoes.icone || 'paint', 15), h('span', { text: rotulo }));
   b.addEventListener('click', acao);
   return b;
 }
@@ -192,7 +204,7 @@ export function botaoVisual(titulo, acao) {
  */
 export function cartaoJson(o) {
   const ex = h('pre', { class: 'vp-ex', hidden: true });
-  const ver = h('button', { type: 'button', class: 'btn btn-ghost vp-ver', 'aria-expanded': 'false', text: 'Ver exemplo' });
+  const ver = h('button', { type: 'button', class: 'btn vp-ver', 'aria-expanded': 'false', text: 'Ver exemplo' });
   ver.addEventListener('click', () => {
     const abrir = ex.hidden;
     if (abrir) ex.replaceChildren(...jsonColorido(o.exemplo));
@@ -257,14 +269,16 @@ export function abrirVisual(o) {
   }
   const dica = `Fonte e cores valem para todos os modelos, inclusive o Padrão${o.outro ? `, e também para ${o.outro}` : ''}.`;
 
+  // "Voltar ao padrão" fica junto dos controles que ele afeta (no fim do cartão, que ocupa a altura toda da coluna)
+  const voltar = h('button', { type: 'button', class: 'btn btn-ghost vp-voltar', text: 'Voltar ao padrão' });
   const controles = h('div', { class: 'vp-ctl' },
     h('div', { class: 'field' }, h('label', { for: 'vpFonte', text: 'Fonte' }), fonte),
     h('div', { class: 'row2 colors' }, cor.root, texto.root),
     nome ? h('div', { class: 'field' }, h('label', { for: 'vpNome', text: 'Nome da meta (opcional)' }), nome) : null,
     h('p', { class: 'hint', text: dica }),
-    erro);
+    erro,
+    voltar);
 
-  const voltar = h('button', { type: 'button', class: 'btn btn-ghost', text: 'Voltar ao padrão' });
   const cancelar = h('button', { type: 'button', class: 'btn', text: 'Cancelar' });
   const salvar = /** @type {HTMLButtonElement} */ (h('button', { type: 'submit', class: 'btn btn-primary', id: 'vpSalvar', text: 'Salvar' }));
   const form = h('form', { novalidate: true },
@@ -274,7 +288,7 @@ export function abrirVisual(o) {
       controles),
     h('div', { class: 'dlg-f vp-pe' },
       h('span', { class: 'hint vp-nota', text: 'Ao salvar, o overlay muda no OBS sozinho. O link continua o mesmo.' }),
-      voltar, cancelar, salvar));
+      cancelar, salvar));
   const dlg = /** @type {HTMLDialogElement} */ (h('dialog', { class: 'vp-dlg', id: 'dlgVisual', 'aria-labelledby': 'vpTitulo' }, form));
 
   function redesenharPrevia() {
@@ -282,6 +296,7 @@ export function abrirVisual(o) {
   }
   function redesenharGrade() {
     const ids = M ? ['padrao', ...M.MODELOS[o.metrica]] : ['padrao'];
+    const tinhaFoco = grade.contains(document.activeElement); // refazer a grade não pode soltar o foco do teclado
     grade.replaceChildren(...ids.map((id) => {
       const b = h('button', { type: 'button', class: 'vp-mod', role: 'radio', 'aria-checked': String(id === v.model), 'data-modelo': id },
         palco('vp-sw', o.metrica, { ...v, model: id }, o.valores, 0.4), h('span', { text: nomeModelo(id) }));
@@ -290,6 +305,7 @@ export function abrirVisual(o) {
     }));
     grade.dataset.n = String(ids.length);
     if (!M) grade.append(h('p', { class: 'hint', text: 'Carregando os modelos...' }));
+    if (tinhaFoco) focarModelo(grade);
   }
   function redesenhar() {
     redesenharPrevia();
@@ -320,9 +336,11 @@ export function abrirVisual(o) {
     salvar.disabled = false;
     if (ok) dlg.close();
   });
+  const quemAbriu = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   dlg.addEventListener('close', () => {
     dlg.remove();
     if (aberto === dlg) aberto = null;
+    if (quemAbriu && quemAbriu.isConnected) quemAbriu.focus(); // devolve o foco ao botão Visual que abriu
   });
 
   document.body.append(dlg);
@@ -332,6 +350,13 @@ export function abrirVisual(o) {
     grade.replaceChildren(h('p', { class: 'hint', text: 'Não deu para carregar os modelos agora. Feche e abra de novo em alguns segundos.' }));
   });
   dlg.showModal();
+  focarModelo(grade);
+}
+
+/** Foca o modelo escolhido (o primeiro se nenhum). @param {HTMLElement} grade */
+function focarModelo(grade) {
+  const alvo = /** @type {HTMLElement | null} */ (grade.querySelector('.vp-mod[aria-checked="true"]') || grade.querySelector('.vp-mod'));
+  if (alvo) alvo.focus();
 }
 
 /** Fecha o editor (troca de tela, sessão encerrada). */

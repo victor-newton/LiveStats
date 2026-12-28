@@ -8,14 +8,9 @@ from dataclasses import dataclass
 
 DEFAULT_DB_PATH = "/data/livestats.db"
 DEFAULT_TELEGRAM_TOKEN_FILE = "/run/secrets/telegram_bot_token"
-DEFAULT_RETENTION_DAYS = 7  # D61: amostras de ~15 s por 7 dias (~40 mil linhas por live)
+DEFAULT_RETENTION_DAYS = 7  # D61: amostras de ~15 s por 7 dias (~40 mil linhas por aparelho)
 MAX_RETENTION_DAYS = 30
-DEFAULT_MAX_PROBES = 16
-MAX_PROBES_LIMIT = 32
-POLL_SECONDS = 4.0  # no mínimo 1 requisição de playlist por live a cada 4 s
-SEGMENT_SECONDS = 15.0  # no máximo 1 segmento baixado por live a cada 15 s
-SAMPLE_SECONDS = 15.0  # uma amostra gravada por live a cada 15 s
-REQUEST_TIMEOUT = 15.0
+SAMPLE_SECONDS = 15.0  # uma amostra gravada por aparelho a cada 15 s
 
 
 class ConfigError(Exception):
@@ -26,18 +21,16 @@ class ConfigError(Exception):
 class Config:
     db_path: str
     retention_days: int = DEFAULT_RETENTION_DAYS
-    max_probes: int = DEFAULT_MAX_PROBES
     telegram_token_file: str = DEFAULT_TELEGRAM_TOKEN_FILE  # D62: Docker secret (vazio ou ausente = alertas por Telegram desligados)
     telegram_bot_username: str = ""  # D62: opcional; usado no link t.me/<bot> se o getMe nao trouxer o username
     utc_offset_min: int = -180  # D62: fuso das horas nas mensagens do Telegram (minutos em relacao ao UTC; padrao Brasilia)
-    ip_family: str = "4"  # "4", "6" ou "auto": a URL do YouTube é presa ao IP/família, então resolver e medir usam a mesma
+    ip_family: str = "4"  # "4", "6" ou "auto": família IP das conexões com o Telegram
 
     @classmethod
     def from_env(cls, environ: Mapping[str, str]) -> Config:
         return cls(
             db_path=environ.get("DB_PATH") or DEFAULT_DB_PATH,
             retention_days=_inteiro(environ.get("MONITOR_RETENTION_DAYS"), "MONITOR_RETENTION_DAYS", DEFAULT_RETENTION_DAYS, 1, MAX_RETENTION_DAYS),
-            max_probes=_inteiro(environ.get("MONITOR_MAX_PROBES"), "MONITOR_MAX_PROBES", DEFAULT_MAX_PROBES, 1, MAX_PROBES_LIMIT),
             ip_family=_familia(environ.get("MONITOR_IP_FAMILY")),
             telegram_token_file=environ.get("TELEGRAM_BOT_TOKEN_FILE") or DEFAULT_TELEGRAM_TOKEN_FILE,
             telegram_bot_username=_username(environ.get("TELEGRAM_BOT_USERNAME")),
@@ -46,7 +39,7 @@ class Config:
 
     @property
     def local_address(self) -> str | None:
-        """Endereço local que fixa a família IP do httpx e do yt-dlp (``None`` = automático)."""
+        """Endereço local que fixa a família IP do httpx do Telegram (``None`` = automático)."""
         return {"4": "0.0.0.0", "6": "::"}.get(self.ip_family)
 
 

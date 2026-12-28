@@ -41,6 +41,21 @@ server {
         try_files /overlay/contador.html =404;
     }
 
+    # Entrada do programa do encoder (D74): SO este POST. O PIN vai em `Authorization: Bearer` (nunca na URL), o corpo vai ate 64 KB
+    # e a api decide (PIN invalido = 401 igual para todos os casos; limites por IP e por PIN). Sem CORS: o programa nao e um navegador.
+    # Nada mais de /api/agent/ existe aqui (cai em `location /` => 404).
+    location = /api/agent/v1/readings {
+        limit_req zone=agent burst=20 nodelay;
+        client_max_body_size 64k;
+        default_type application/json;
+        include /etc/nginx/snippets/security_headers.conf;
+        add_header Cache-Control "no-store" always;
+        if ($request_method !~ ^(POST)$) {
+            return 405 '{"detail":"Method Not Allowed"}';
+        }
+        include /etc/nginx/snippets/proxy_api.conf;
+    }
+
     location / {
         return 404;
     }
@@ -126,7 +141,7 @@ server {
     # O painel v4 carrega ~35 arquivos (modulos JS, CSS, fontes) de uma vez a cada abertura: burst maior que o das
     # demais rotas, senao uma segunda abertura em 1-2 s (ou varias pessoas atras do mesmo IP) leva 429 num modulo e o painel nao sobe.
     location ^~ /admin-assets/ {
-        limit_req zone=public burst=100 nodelay;
+        limit_req zone=assets burst=100 nodelay;
         default_type application/json;
         include /etc/nginx/snippets/static_headers.conf;
         if ($request_method !~ ^(GET|HEAD)$) {

@@ -2,6 +2,26 @@
 
 Todas as mudanças relevantes do LiveStats ficam neste arquivo. O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o projeto usa [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
+## [3.5.0] - 2026-12-28
+
+### Adicionado
+
+- **Monitor do encoder**: o sinal agora é medido em quem transmite, e não no que cada plataforma entrega. O programa **LiveStats Encoder** para Windows lê os seus aparelhos pela rede (IP e porta) e envia ao painel com o PIN do conjunto. Um programa só atende vários OBS, vMix e Blackmagic, até 30 aparelhos por conjunto.
+  - **OBS**: bitrate, frames perdidos, congestão e FPS. **Blackmagic**: estado, bitrate e cache. **vMix**: só informa se está transmitindo; com o programa no mesmo computador, também avisa quando a conexão cai.
+  - O PIN aparece uma vez, ao gerar; gerar outro desliga o anterior na hora. Os aparelhos aparecem sozinhos na lista.
+  - Baixe sempre a versão mais nova em [LiveStatsEncoder.zip](https://github.com/victor-newton/LiveStats/releases/latest/download/LiveStatsEncoder.zip).
+- **Alertas e /status do Telegram** falam dos aparelhos, pelo nome.
+
+### Removido
+
+- A medição do sinal por plataforma (Twitch, Kick e YouTube), com os gráficos de bitrate e latência por live. A mesma transmissão dava resultados diferentes em cada plataforma. **Ao atualizar, o histórico de sinal por live é apagado**; espectadores, likes, lives e contador não mudam.
+
+### Corrigido
+
+- **Visual dos overlays**: abrir o painel e ir direto para **Links** ou **Contador** podia deixar as miniaturas dos modelos sem o desenho até recarregar a página. Os arquivos do painel agora têm um limite de pedidos próprio, e o painel tenta de novo sozinho.
+- **Ordem das lives pelo teclado** (Alt + setas): às vezes a troca voltava atrás e não era salva.
+- **Campo de cor**: colar uma cor podia cortar o código e mostrar "Cor inválida".
+
 ## [3.4.0] - 2026-11-28
 
 ### Adicionado

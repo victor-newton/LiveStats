@@ -7,7 +7,7 @@
 import { api } from './api.js';
 import { byId } from './dom.js';
 import { h } from './h.js';
-import { subsCards, mountLog, resetLog, terminalCard } from './parts.js';
+import { subsResumo, mountLog, resetLog, terminalCard } from './parts.js';
 import { setList, fetchSparks, alternarFixado } from './setcard.js';
 import { openNewSet, openConfigSet } from './dialogs.js';
 import { icon } from './h.js';
@@ -123,13 +123,13 @@ export function render(first) {
   const ssig = JSON.stringify([state.counter, state.subHist]);
   if (first || ssig !== subsSig) {
     subsSig = ssig;
-    const fresh = subsCards(first);
+    const fresh = subsResumo(first);
     if (!first) {
       const frag = document.createDocumentFragment();
-      frag.append(...fresh);
+      frag.append(fresh);
       inheritNumbers(R.subs, frag);
     }
-    R.subs.replaceChildren(...fresh);
+    R.subs.replaceChildren(fresh);
   }
   R.logZone.hidden = !isMaster();
   const events = state.health && Array.isArray(state.health.events) ? state.health.events : [];

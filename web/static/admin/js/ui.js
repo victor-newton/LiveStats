@@ -79,20 +79,29 @@ export function clearToast() {
  * @returns {HTMLElement}
  */
 export function linkItem(label, url, cls = 'link-item', comIcone = false) {
-  const code = h('code', { class: 'ep-url', text: url });
+  const code = h('code', { class: 'ep-url', title: url });
+  // endereço longo: o começo corta com reticências e o final (onde ficam metrica/plataforma/icone) sempre aparece;
+  // os dois trechos juntos continuam sendo o endereço completo (textContent, seleção e Copiar)
+  const FIM = 24;
+  const mostrar = (/** @type {string} */ u) => {
+    code.title = u;
+    if (u.length <= FIM + 8) { code.textContent = u; return; }
+    code.replaceChildren(h('span', { class: 'ep-url-ini', text: u.slice(0, -FIM) }), h('span', { class: 'ep-url-fim', text: u.slice(-FIM) }));
+  };
+  mostrar(url);
   const atual = () => (sw !== null && sw.getAttribute('aria-checked') === 'true' ? `${url}&icone=1` : url);
   /** @type {HTMLElement | null} */
   let sw = null;
   /** @type {HTMLElement | null} */
   let grupoIcone = null;
   if (comIcone) {
-    sw = h('button', { type: 'button', class: 'chat-switch', role: 'switch', 'aria-checked': 'false', 'aria-label': `Icone de ${label}` });
+    sw = h('button', { type: 'button', class: 'chat-switch', role: 'switch', 'aria-checked': 'false', 'aria-label': `\u00cdcone de ${label}` });
     const botao = sw;
     botao.addEventListener('click', () => {
       botao.setAttribute('aria-checked', String(botao.getAttribute('aria-checked') !== 'true'));
-      code.textContent = atual();
+      mostrar(atual());
     });
-    grupoIcone = h('span', { class: 'ep-icone' }, h('span', { class: 'ep-icone-rotulo', text: 'Icone' }), botao);
+    grupoIcone = h('span', { class: 'ep-icone' }, h('span', { class: 'ep-icone-rotulo', text: '\u00cdcone' }), botao);
   }
   const btn = h('button', { type: 'button', class: 'btn copy ep-copy', 'aria-label': `Copiar ${label}`, text: 'Copiar' });
   /** @type {number | null} */

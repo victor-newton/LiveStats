@@ -1,14 +1,14 @@
 // @ts-check
-// Aviso opcional no navegador (redesenho): com o interruptor ligado na Conta, o navegador avisa quando o sinal de uma live
+// Aviso opcional no navegador (redesenho): com o interruptor ligado na Conta, o navegador avisa quando o sinal de um aparelho (encoder)
 // do conjunto aberto cai (Ruim ou Sem sinal). Desligado por padrão; a permissão do navegador só é pedida ao ligar. Nada é
 // enviado a servidor nenhum: o aviso nasce aqui, da leitura do monitor que o painel já faz. A escolha fica só neste navegador.
 
 import { resumoOf } from './monitor-resumo.js';
-import { state, liveName } from './store.js';
+import { state } from './store.js';
 
 const CHAVE = 'livestats.avisoNavegador';
 const QUEDA = new Set(['ruim', 'sem_sinal']);
-/** Último estado visto de cada live (id -> estado): só a MUDANÇA para queda avisa, nunca a repetição. @type {Map<number, string>} */
+/** Último estado visto de cada aparelho (id -> estado): só a MUDANÇA para queda avisa, nunca a repetição. @type {Map<number, string>} */
 const vistos = new Map();
 
 /** @returns {boolean} o navegador sabe mostrar avisos? */
@@ -43,20 +43,20 @@ export async function definirAviso(ligar) {
   }
 }
 
-/** Compara o estado de cada live do conjunto aberto com o da leitura anterior e avisa de quem acabou de cair. */
+/** Compara o estado de cada aparelho do conjunto aberto com o da leitura anterior e avisa de quem acabou de cair. */
 export function verificarAvisos() {
   const setId = state.route.setId;
   if (setId === null || setId === undefined) return;
   const resumo = resumoOf(setId);
-  if (!resumo || !Array.isArray(resumo.lives)) return;
+  if (!resumo || !Array.isArray(resumo.encoders)) return;
   const set = state.sets.find((x) => x.id === setId);
-  for (const l of resumo.lives) {
-    const antes = vistos.get(l.live_id);
-    vistos.set(l.live_id, l.estado);
+  for (const l of resumo.encoders) {
+    const antes = vistos.get(l.id);
+    vistos.set(l.id, l.estado);
     if (antes === undefined || QUEDA.has(antes) || !QUEDA.has(l.estado) || !avisoLigado()) continue;
-    const nome = set ? (set.lives.find((/** @type {any} */ x) => x.id === l.live_id) ? liveName(set.lives.find((/** @type {any} */ x) => x.id === l.live_id)) : String(l.nome || 'Live')) : String(l.nome || 'Live');
+    const nome = String(l.nome || 'Aparelho');
     try {
-      new Notification(l.estado === 'sem_sinal' ? 'Live sem sinal' : 'Sinal ruim', { body: `${nome}${set ? ` · ${set.name}` : ''}`, tag: `livestats-${l.live_id}` });
+      new Notification(l.estado === 'sem_sinal' ? 'Aparelho sem sinal' : 'Sinal ruim', { body: `${nome}${set ? ` · ${set.name}` : ''}`, tag: `livestats-enc-${l.id}` });
     } catch { /* o navegador recusou: tudo bem, o painel continua mostrando o estado */ }
   }
 }

@@ -1,9 +1,9 @@
-"""Ciclo do worker-monitor (ARCHITECTURE.md D61; mesmo desenho do worker-lives, D39/D42).
+"""Ciclo do worker-monitor (ARCHITECTURE.md D61, reduzido pelo D74).
 
-Um laço assíncrono (httpx) mantém UMA sonda por (plataforma, referência) distinta entre as lives `ao_vivo` de todos os
-conjuntos, até `max_probes` ao mesmo tempo. Cada sonda mede sozinha, no seu ritmo; o resultado de cada passo é avaliado por
-live (limiares do conjunto) e gravado no SQLite pela mesma thread do laço (uma conexão, com autorizador).
-Nenhuma URL assinada, token ou mensagem de biblioteca vai para log ou banco.
+A medição por plataforma (sondas HLS, yt-dlp, consenso) foi removida: o worker só avalia os aparelhos (programa do encoder,
+D74). A cada ciclo lê a última leitura de cada aparelho, avalia com os limiares do conjunto (janela de confirmação) e grava
+estado, amostra e transições no SQLite pela mesma thread do laço (uma conexão, com autorizador). Os alertas e comandos do
+Telegram (D62) rodam numa tarefa à parte. Nenhum PIN, token ou mensagem de biblioteca vai para log ou banco.
 """
 
 from __future__ import annotations
@@ -12,160 +12,60 @@ import asyncio
 import logging
 import sqlite3
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Callable
 from contextlib import suppress
 
-import httpx
-
 from worker_monitor import __version__, db, memoria
-from worker_monitor.avaliador import Avaliador, Limiares, Observacao
-from worker_monitor.config import REQUEST_TIMEOUT, SAMPLE_SECONDS, Config
-from worker_monitor.fontes import USER_AGENT, Fluxo, Resolvedor
-from worker_monitor.medidor import Sonda
+from worker_monitor.config import SAMPLE_SECONDS, Config
+from worker_monitor.encoder import AvaliadorEncoder, Historico, LimiaresEncoder, ObsEncoder, JANELA_MEDIANA_S
 from worker_monitor.telegram import Telegram
 
 log = logging.getLogger("worker_monitor")
 
-SYNC_SECONDS = 2.0  # relê as lives ao vivo: uma live nova ganha sonda em até 2 s
+SYNC_SECONDS = 2.0  # relê os aparelhos: uma leitura nova é avaliada em até 2 s
 HEARTBEAT_SECONDS = 5.0
 CLEANUP_SECONDS = 60.0
 SCHEMA_RETRY_SECONDS = 5.0
-Chave = tuple[str, str]
-Resolver = Callable[[str, str], Awaitable[Fluxo]]
-
-
-def chave_da_live(live: db.LiveRow) -> Chave:
-    """Twitch e Kick não diferenciam maiúsculas; o YouTube sim (ID do vídeo)."""
-    return (live.platform, live.ref if live.platform == "youtube" else live.ref.lower())
 
 
 class Worker:
-    def __init__(
-        self,
-        config: Config,
-        *,
-        client: httpx.AsyncClient | None = None,
-        resolver: Resolver | None = None,
-        now: Callable[[], float] = time.time,
-        dormir: Callable[[float], Awaitable[None]] = asyncio.sleep,
-    ) -> None:
+    def __init__(self, config: Config, *, now: Callable[[], float] = time.time) -> None:
         self.config = config
         self.now = now
-        self._dormir = dormir
-        self._client = client
-        self._resolver = resolver
-        self._own_client = client is None
         self.conn: sqlite3.Connection | None = None
-        self.sondas: dict[Chave, Sonda] = {}
-        self.tarefas: dict[Chave, asyncio.Task[None]] = {}
-        self.assinantes: dict[Chave, list[db.LiveRow]] = {}
-        self.avaliadores: dict[int, Avaliador] = {}
-        self.ultima_amostra: dict[int, float] = {}
-        self.limiares: dict[int, Limiares] = {}
+        self.enc_avaliadores: dict[int, AvaliadorEncoder] = {}  # um por aparelho
+        self.enc_historicos: dict[int, Historico] = {}
+        self.enc_ultima_amostra: dict[int, float] = {}
         self.falhas_db = 0
         self.ultimo_ok: int | None = None
-        self.autonomo = True  # False (testes): `sincronizar` nao cria tarefas, quem chama dirige as sondas
 
     # ------------------------------------------------------------------ abertura
     def abrir(self) -> None:
-        """Conexão com o banco e cliente HTTP (já dentro do laço de eventos)."""
+        """Conexão com o banco (já dentro do laço de eventos)."""
         self.conn = db.connect(self.config.db_path)
-        if self._client is None:
-            transporte = httpx.AsyncHTTPTransport(
-                local_address=self.config.local_address, limits=httpx.Limits(max_connections=64)
-            )
-            self._client = httpx.AsyncClient(
-                transport=transporte,
-                timeout=REQUEST_TIMEOUT,
-                follow_redirects=True,
-                headers={"User-Agent": USER_AGENT, "Accept-Language": "pt-BR,pt;q=0.9,en;q=0.8"},
-            )
-        if self._resolver is None:
-            self._resolver = Resolvedor(self._client, self.config.local_address, agora=self.now)
 
     async def fechar(self) -> None:
-        for tarefa in self.tarefas.values():
-            tarefa.cancel()
-        for tarefa in self.tarefas.values():
-            with suppress(asyncio.CancelledError, Exception):
-                await tarefa
-        self.tarefas.clear()
-        if self._client is not None and self._own_client:
-            await self._client.aclose()
         if self.conn is not None:
             self.conn.close()
             self.conn = None
 
-    # ------------------------------------------------------------------ sincronização das sondas
-    def sincronizar(self) -> None:
-        """Decide quais sondas existem agora (uma por live distinta, até `max_probes`) e grava `sem_dados` para as que ficaram de fora."""
+    # ------------------------------------------------------------------ aparelhos (D74)
+    def avaliar_encoders(self) -> None:
+        """Avalia a leitura mais nova de cada aparelho (a cada ciclo) e grava estado, amostra (15 s) e transições."""
         assert self.conn is not None
         t = int(self.now())
-        ativas = db.read_active(self.conn)
-        self.limiares = db.read_limiares(self.conn)
-        grupos: dict[Chave, list[db.LiveRow]] = {}
-        for live in ativas:  # ordem do id: as lives mais antigas têm prioridade quando passa do limite
-            grupos.setdefault(chave_da_live(live), []).append(live)
-        escolhidas = dict(list(grupos.items())[: self.config.max_probes])
-        excedentes = [lv for k, g in grupos.items() if k not in escolhidas for lv in g]
-        for chave in list(self.sondas):
-            if chave not in escolhidas:
-                self.sondas.pop(chave)
-                if chave in self.tarefas:
-                    self.tarefas.pop(chave).cancel()
-        self.assinantes = escolhidas
-        for chave in escolhidas:
-            if chave not in self.sondas:
-                self.sondas[chave] = self.criar_sonda(*chave)
-            if self.autonomo and chave not in self.tarefas:
-                self.tarefas[chave] = asyncio.get_running_loop().create_task(self._laco(chave))
-        vivas = {lv.id for g in grupos.values() for lv in g}
-        for live_id in list(self.avaliadores):
-            if live_id not in vivas:
-                self.avaliadores.pop(live_id, None)
-                self.ultima_amostra.pop(live_id, None)
         try:
-            db.drop_inactive(self.conn, sorted(vivas))
-            for live in excedentes:
-                self._limite(live, t)
-        except sqlite3.Error as exc:
-            self._falha_db(exc)
-
-    def criar_sonda(self, platform: str, ref: str) -> Sonda:
-        assert self._client is not None and self._resolver is not None
-        return Sonda(platform, ref, self._client, self._resolver, self.now, self._dormir)
-
-    def _limite(self, live: db.LiveRow, t: int) -> None:
-        assert self.conn is not None
-        av = self.avaliadores.setdefault(live.id, Avaliador())
-        obs = Observacao(t=float(t), dados=False, motivo=f"limite de {self.config.max_probes} sondas simultâneas")
-        self._gravar(live, av, obs, t)
-
-    # ------------------------------------------------------------------ laço de cada sonda
-    async def _laco(self, chave: Chave) -> None:
-        sonda = self.sondas[chave]
-        while True:
-            try:
-                obs = await sonda.passo()
-                self.aplicar(chave, obs)
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:  # noqa: BLE001 - uma sonda com defeito não derruba as outras (e a mensagem pode ter URL)
-                log.warning("sonda %s falhou (%s)", chave[0], type(exc).__name__)
-                sonda.proximo_em = self.now() + 5
-            await self._dormir(max(0.2, sonda.proximo_em - self.now()))
-
-    # ------------------------------------------------------------------ avaliação e gravação
-    def aplicar(self, chave: Chave, obs: Observacao) -> None:
-        """Avalia a observação para cada live que usa esta sonda (limiares do conjunto) e grava estado, amostra e evento."""
-        assert self.conn is not None
-        t = int(obs.t)
-        try:
+            aparelhos = db.read_encoders(self.conn)
+            limites = db.read_limiares_encoder(self.conn)
             self.conn.execute("BEGIN IMMEDIATE")
             try:
-                for live in self.assinantes.get(chave, []):
-                    av = self.avaliadores.setdefault(live.id, Avaliador())
-                    self._gravar(live, av, obs, t)
+                for r in aparelhos:
+                    self._avaliar_encoder(r, LimiaresEncoder.da_linha(limites.get(r.set_id)), t)
+                vivos = {r.id for r in aparelhos}
+                for i in [i for i in self.enc_avaliadores if i not in vivos]:
+                    self.enc_avaliadores.pop(i)
+                    self.enc_historicos.pop(i, None)
+                    self.enc_ultima_amostra.pop(i, None)
             except BaseException:
                 self.conn.execute("ROLLBACK")
                 raise
@@ -175,19 +75,31 @@ class Worker:
         except sqlite3.Error as exc:
             self._falha_db(exc)
 
-    def _gravar(self, live: db.LiveRow, av: Avaliador, obs: Observacao, t: int) -> None:
+    def _avaliar_encoder(self, r: db.EncoderRow, lim: LimiaresEncoder, t: int) -> None:
         assert self.conn is not None
-        transicao = av.atualizar(obs, self.limiares.get(live.set_id, Limiares()))
+        av = self.enc_avaliadores.setdefault(r.id, AvaliadorEncoder())
+        hist = self.enc_historicos.get(r.id)
+        if hist is None:
+            hist = self.enc_historicos[r.id] = Historico()
+            hist.semear(db.read_bitrates_recentes(self.conn, r.id, t - int(JANELA_MEDIANA_S)))
+        idade = None if r.recebida_em is None else float(t - r.recebida_em)
+        obs = ObsEncoder(
+            t=float(t), idade_s=idade, situacao=r.situacao, bitrate_kbps=r.bitrate_kbps, lost_pct=r.lost_pct,
+            congestion_pct=r.congestion_pct, fps=r.fps, cache_pct=r.cache_pct, mediana_kbps=hist.mediana(float(t)), detalhe=r.detalhe,
+        )
+        transicao = av.atualizar(obs, lim)  # type: ignore[arg-type]  # (o avaliador do aparelho recebe os limiares do aparelho)
+        if r.situacao == "transmitindo" and idade is not None and idade <= lim.no_signal_s:
+            hist.guardar(float(t), r.ts, r.bitrate_kbps)  # depois de avaliar: a mediana nunca inclui a leitura que esta sendo julgada
         estado = av.estado or "sem_dados"
-        medido = obs if obs.dados else None
-        db.write_live(self.conn, live.id, estado, av.detalhe, medido, t)
+        db.write_encoder_state(self.conn, r.id, estado, av.detalhe, t)
         if transicao is not None:
-            db.write_event(self.conn, live.id, transicao.ts, transicao.para, transicao.detalhe)
-            log.info("live %d: %s", live.id, transicao.para)
-        anterior = self.ultima_amostra.get(live.id)
-        if anterior is None or obs.t - anterior >= SAMPLE_SECONDS - 0.5:
-            db.write_sample(self.conn, live.id, t, estado, medido)
-            self.ultima_amostra[live.id] = obs.t
+            db.write_encoder_event(self.conn, r.id, transicao.ts, transicao.para, transicao.detalhe)
+            log.info("aparelho %d: %s", r.id, transicao.para)
+        anterior = self.enc_ultima_amostra.get(r.id)
+        if anterior is None or t - anterior >= SAMPLE_SECONDS - 0.5:
+            fresca = r if idade is not None and idade <= lim.no_signal_s else None
+            db.write_encoder_sample(self.conn, r.id, t, estado, fresca)
+            self.enc_ultima_amostra[r.id] = float(t)
 
     def _falha_db(self, exc: sqlite3.Error) -> None:
         self.falhas_db += 1
@@ -245,13 +157,13 @@ class Worker:
         if stop.is_set():
             return
         self.abrir()
-        log.info("worker-monitor %s iniciado (até %d sondas)", __version__, self.config.max_probes)
+        log.info("worker-monitor %s iniciado", __version__)
         proximo_bat = proximo_limpeza = 0.0
         telegram = asyncio.get_running_loop().create_task(self._telegram(stop))  # D62
         try:
             while not stop.is_set():
                 agora = time.monotonic()
-                self.sincronizar()
+                self.avaliar_encoders()
                 if agora >= proximo_bat:
                     self.batimento()
                     proximo_bat = agora + HEARTBEAT_SECONDS

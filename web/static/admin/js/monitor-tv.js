@@ -1,13 +1,13 @@
 // @ts-check
-// Tela cheia do Sinal (redesenho): uma tela feita para ficar aberta num segundo monitor ou na TV da régie. Um bloco grande por live
-// com estado, bitrate e latência atuais e o gráfico de CONSTÂNCIA do bitrate: uma faixa de ±15% em torno da mediana, a média
-// tracejada e os trechos fora da faixa em amarelo, com "Estável X% do tempo". A borda amarela da tela avisa quando alguma live
+// Tela cheia do Sinal (D74): uma tela feita para ficar aberta num segundo monitor ou na TV da régie. Um bloco grande por aparelho
+// (encoder) com estado, bitrate e frames perdidos atuais e o gráfico de CONSTÂNCIA do bitrate: uma faixa de ±15% em torno da mediana, a média
+// tracejada e os trechos fora da faixa em amarelo, com "Estável X% do tempo". A borda amarela da tela avisa quando algum aparelho
 // sai do normal. Texto do servidor só entra por textContent; o gráfico é SVG montado pelo JS (CSP).
 
 import { h, s } from './h.js';
 import { equilibrar } from './grade.js';
-import { platBadge } from './ui.js';
-import { statePill, setStatePill, fmtBitrate, fmtLatency } from './monitor-util.js';
+import { statePill, setStatePill, fmtBitrate } from './monitor-util.js';
+import { numeros } from './monitor-encoder.js';
 
 const SVG_W = 600;
 const SVG_H = 160;
@@ -80,7 +80,7 @@ export function graficoConstancia(pts, c) {
 
 /**
  * @typedef {object} Tv
- * @property {(lives: any[], series: Map<number, any>, nome: string) => void} atualizar
+ * @property {(aparelhos: any[], series: Map<number, any>, nome: string) => void} atualizar
  * @property {() => void} fechar
  */
 
@@ -94,7 +94,7 @@ export function abrirTv(aoFechar) {
   const fresco = h('span', { class: 'fresco', id: 'tvFresco', role: 'status', text: 'ao vivo' });
   const sair = h('button', { type: 'button', class: 'btn', id: 'tvSair', text: 'Sair da tela cheia' });
   const grade = h('div', { class: 'tv-g', id: 'tvGrade' });
-  equilibrar(grade, { minItem: 340 }); // D67: um bloco por live sem nenhum sozinho na última linha
+  equilibrar(grade, { minItem: 340 }); // D67: um bloco por aparelho sem nenhum sozinho na última linha
   const raiz = h('div', { class: 'tv', id: 'tvRaiz', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'tvTitulo' },
     h('div', { class: 'tv-h' }, titulo, fresco, sair), grade);
   /** @type {Map<number, any>} */
@@ -125,42 +125,51 @@ export function abrirTv(aoFechar) {
   function montar(l) {
     const nome = h('span', { class: 'nm' });
     const pill = statePill(l.estado);
+    const vmix = l.kind === 'vmix'; // pela rede o vMix só informa se transmite: sem taxa, sem perda e sem gráfico
+    const bm = l.kind === 'blackmagic'; // o Blackmagic informa cache, não frames perdidos
     const br = h('b', { class: 'num' });
-    const lat = h('b', { class: 'num' });
+    const perd = h('b', { class: 'num' });
     const cg = h('div', { class: 'tv-cgbox' });
     const txt = h('div', { class: 'tv-c' });
     const leg = h('div', { class: 'tv-leg' },
       h('span', null, h('i', { class: 'faixa' }), 'faixa normal (±15% da mediana)'),
       h('span', null, h('i', { class: 'media' }), 'média'),
       h('span', null, h('i', { class: 'fora' }), 'fora da faixa'));
-    const root = h('article', { class: 'tv-t', 'data-live': String(l.live_id) },
-      h('div', { class: 'tv-top' }, h('span', { class: 'quem' }, platBadge(l.plataforma), nome), pill),
-      h('div', { class: 'tv-n' }, h('div', null, h('small', { text: 'Bitrate' }), br), h('div', null, h('small', { text: 'Latência' }), lat)),
-      cg, txt, leg);
-    return { root, nome, pill, br, lat, cg, txt };
+    const root = h('article', { class: 'tv-t', 'data-enc': String(l.id) },
+      h('div', { class: 'tv-top' }, h('span', { class: 'quem' }, nome), pill),
+      h('div', { class: 'tv-n' }, h('div', null, h('small', { text: vmix ? 'Estado' : 'Bitrate' }), br),
+        vmix ? null : h('div', null, h('small', { text: bm ? 'Cache' : 'Perdidos' }), perd)),
+      vmix ? null : cg, txt, vmix ? null : leg);
+    return { root, nome, pill, br, perd, cg, txt };
   }
 
   return {
     fechar,
-    atualizar(lives, series, nome) {
+    atualizar(aparelhos, series, nome) {
       ultimo = Date.now();
       titulo.textContent = `Sinal ao vivo · ${nome}`;
       fresco.textContent = 'ao vivo · há 0 s';
       fresco.classList.remove('atrasado');
       let alerta = false;
       const vistos = new Set();
-      for (const l of lives) {
-        vistos.add(l.live_id);
-        let b = blocos.get(l.live_id);
-        if (!b) { b = montar(l); blocos.set(l.live_id, b); grade.appendChild(b.root); }
+      for (const l of aparelhos) {
+        vistos.add(l.id);
+        let b = blocos.get(l.id);
+        if (!b) { b = montar(l); blocos.set(l.id, b); grade.appendChild(b.root); }
         const fora = l.estado === 'atencao' || l.estado === 'ruim' || l.estado === 'sem_sinal';
         if (fora) alerta = true;
         b.root.classList.toggle('at', fora);
-        b.nome.textContent = String(l.nome || '');
+        b.nome.textContent = String(l.nome || l.name || '');
         setStatePill(b.pill, l.estado, l.detalhe);
-        b.br.textContent = fmtBitrate(l.bitrate_kbps);
-        b.lat.textContent = fmtLatency(l.latencia_s);
-        const sr = series.get(l.live_id);
+        if (l.kind === 'vmix') {
+          b.br.textContent = numeros(l)[0][1];
+          b.txt.textContent = l.detalhe ? `Pela rede o vMix só informa se está transmitindo. ${l.detalhe[0].toUpperCase()}${l.detalhe.slice(1)}` : 'Pela rede o vMix só informa se está transmitindo.';
+          continue;
+        }
+        const ns = numeros(l); // [0] bitrate, [1] perdidos (OBS) ou cache (Blackmagic), como nos cartões
+        b.br.textContent = ns[0][1];
+        b.perd.textContent = ns[1][1];
+        const sr = series.get(l.id);
         const pts = sr && Array.isArray(sr.pontos) ? sr.pontos : [];
         const c = constancia(pts.map((/** @type {any} */ p) => p.bitrate_kbps));
         if (!c) {

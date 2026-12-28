@@ -1,8 +1,9 @@
-"""Acesso ao SQLite compartilhado (`/data/livestats.db`) pelo worker-monitor (D61).
+"""Acesso ao SQLite compartilhado (`/data/livestats.db`) pelo worker-monitor (D61, reduzido pelo D74).
 
 Como o worker-lives: o banco é aberto com `mode=rw` (nunca cria o arquivo; só a api aplica `db/schema.sql`) e toda conexão
-instala `set_authorizer` com as permissões por tabela. Este worker LÊ `lives`, `live_stats` (para saber o que está ao vivo)
-e `monitor_config`; ESCREVE `monitor_live`, `monitor_samples`, `monitor_events` e `worker_status`. Nunca faz DDL.
+instala `set_authorizer` com as permissões por tabela. Este worker LÊ `monitor_config`, os aparelhos e a última leitura de
+cada um (escritas pela api) e as regras/ligações do Telegram; ESCREVE `encoder_state`, `encoder_samples`, `encoder_events`,
+`worker_status` e o estado do bot. Nunca faz DDL.
 """
 
 from __future__ import annotations
@@ -12,16 +13,13 @@ from collections.abc import Collection
 from dataclasses import dataclass
 from pathlib import Path
 
-from worker_monitor.avaliador import Limiares, Observacao
-
-_TELEGRAM_LER = {"telegram_bot", "telegram_links", "telegram_codes", "telegram_config", "telegram_live_mute", "telegram_state", "telegram_outbox"}
-READ_TABLES = frozenset(
-    {"lives", "live_stats", "monitor_config", "schema_meta", "monitor_live", "monitor_samples", "monitor_events"} | _TELEGRAM_LER
-)
-# D62: o modulo telegram grava o estado do bot, as conversas ligadas, o uso dos codigos, o estado dos avisos e a fila; as regras
-# (telegram_config, telegram_live_mute) so a api escreve.
+# D74: o worker le o aparelho e a ultima leitura (escritas pela api) e o que ele proprio grava; o PIN (encoder_pin) nunca e legivel aqui.
+_ENCODER_LER = {"encoder", "encoder_reading", "encoder_state", "encoder_samples", "encoder_events"}
+_TELEGRAM_LER = {"telegram_bot", "telegram_links", "telegram_codes", "telegram_config", "telegram_outbox"}
+READ_TABLES = frozenset({"monitor_config", "schema_meta"} | _TELEGRAM_LER | _ENCODER_LER)
+# D62: o modulo telegram grava o estado do bot, as conversas ligadas, o uso dos codigos e a fila; as regras (telegram_config) so a api escreve.
 WRITE_TABLES = frozenset(
-    {"monitor_live", "monitor_samples", "monitor_events", "worker_status", "telegram_bot", "telegram_links", "telegram_codes", "telegram_state", "telegram_outbox"}
+    {"worker_status", "telegram_bot", "telegram_links", "telegram_codes", "telegram_outbox", "encoder_state", "encoder_samples", "encoder_events"}
 )
 EVENTS_KEEP_PER_LIVE = 1000
 
@@ -70,110 +68,26 @@ def connect(
 
 
 def schema_ready(db_path: str) -> bool:
-    """Verdadeiro se a api já aplicou o esquema v11 (existe `monitor_live`)."""
+    """Verdadeiro se a api já aplicou o esquema v21 (D74: sem as tabelas por live; existe `encoder_state`)."""
     try:
         conn = connect(db_path)
     except sqlite3.OperationalError:
         return False
     try:
         row = conn.execute("SELECT value FROM schema_meta WHERE key = 'schema_version'").fetchone()
-        conn.execute("SELECT 1 FROM monitor_live LIMIT 1")
+        conn.execute("SELECT 1 FROM encoder_state LIMIT 1")
     except sqlite3.OperationalError:
         return False
     finally:
         conn.close()
-    return row is not None
-
-
-@dataclass(frozen=True)
-class LiveRow:
-    id: int
-    platform: str
-    ref: str
-    set_id: int
-    label: str
-
-
-def read_active(conn: sqlite3.Connection) -> list[LiveRow]:
-    """Lives que o worker-lives vê `ao_vivo` agora, na ordem do id. D63: só as de dono com o recurso `monitor` (sem ele não mede nem alerta)."""
-    rows = conn.execute(
-        "SELECT l.id, l.platform, l.ref, l.set_id, l.label FROM lives l JOIN live_stats s ON s.live_id = l.id"
-        " JOIN sets st ON st.id = l.set_id JOIN users u ON u.id = st.owner_id"
-        " WHERE s.status = 'ao_vivo' AND u.feat_monitor = 1 ORDER BY l.id"
-    ).fetchall()
-    return [LiveRow(int(i), str(p), str(r), int(s), str(lb)) for i, p, r, s, lb in rows]
-
-
-def read_limiares(conn: sqlite3.Connection) -> dict[int, Limiares]:
-    """Limiares configurados por conjunto; quem não tem linha usa os padrões (`Limiares()`)."""
-    return {
-        int(s): Limiares(int(pct), float(lat), float(sem), float(conf), int(warn), float(bad))
-        for s, pct, lat, sem, conf, warn, bad in conn.execute(
-            "SELECT set_id, bitrate_pct, latency_s, no_signal_s, confirm_s, bitrate_warn_pct, latency_bad_s FROM monitor_config"
-        )
-    }
-
-
-def write_live(conn: sqlite3.Connection, live_id: int, estado: str, detalhe: str, obs: Observacao | None, now: int) -> None:
-    """UPSERT do estado atual da live (live apagada no meio: a FK falha e é ignorada). D65: `renovada_em` só é gravado
-    quando a observação marca renovação; as demais gravações preservam o valor (nunca apaga sozinho)."""
-    renovada_em = now if obs is not None and obs.renovada else None
-    try:
-        conn.execute(
-            "INSERT INTO monitor_live (live_id, estado, bitrate_kbps, bitrate_avg_kbps, nominal_kbps, latency_s, fps, res, detalhe, updated_at, renovada_em)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
-            " ON CONFLICT(live_id) DO UPDATE SET estado = excluded.estado, bitrate_kbps = excluded.bitrate_kbps,"
-            " bitrate_avg_kbps = excluded.bitrate_avg_kbps, nominal_kbps = excluded.nominal_kbps, latency_s = excluded.latency_s,"
-            " fps = excluded.fps, res = excluded.res, detalhe = excluded.detalhe, updated_at = excluded.updated_at,"
-            " renovada_em = COALESCE(excluded.renovada_em, renovada_em)",
-            (
-                live_id, estado,
-                obs.bitrate_kbps if obs else None, obs.bitrate_medio_kbps if obs else None, obs.nominal_kbps if obs else None,
-                obs.latencia_s if obs else None, obs.fps if obs else None, obs.res if obs else None,
-                detalhe[:200], now, renovada_em,
-            ),
-        )
-    except sqlite3.IntegrityError:
-        pass
-
-
-def write_sample(conn: sqlite3.Connection, live_id: int, ts: int, estado: str, obs: Observacao | None) -> None:
-    try:
-        conn.execute(
-            "INSERT OR REPLACE INTO monitor_samples (live_id, ts, bitrate_kbps, latency_s, fps, res, estado) VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (
-                live_id, ts,
-                obs.bitrate_medio_kbps if obs else None, obs.latencia_s if obs else None,
-                obs.fps if obs else None, obs.res if obs else None, estado,
-            ),
-        )
-    except sqlite3.IntegrityError:
-        pass
-
-
-def write_event(conn: sqlite3.Connection, live_id: int, ts: int, tipo: str, detalhe: str) -> None:
-    """Transição de estado; mantém no máximo 1000 eventos por live."""
-    try:
-        conn.execute("INSERT INTO monitor_events (live_id, ts, tipo, detalhe) VALUES (?, ?, ?, ?)", (live_id, ts, tipo, detalhe[:200]))
-    except sqlite3.IntegrityError:
-        return
-    conn.execute(
-        "DELETE FROM monitor_events WHERE live_id = ? AND id <= (SELECT id FROM monitor_events WHERE live_id = ? ORDER BY id DESC LIMIT 1 OFFSET ?)",
-        (live_id, live_id, EVENTS_KEEP_PER_LIVE),
-    )
-
-
-def drop_inactive(conn: sqlite3.Connection, active_ids: list[int]) -> None:
-    """Apaga o estado atual das lives que deixaram de estar ao vivo (as amostras e os eventos ficam para o histórico)."""
-    marks = ",".join("?" * len(active_ids))
-    conn.execute(f"DELETE FROM monitor_live WHERE live_id NOT IN ({marks})", active_ids)  # noqa: S608 (só "?" montados)
+    return row is not None and str(row[0]).isdigit() and int(row[0]) >= 21
 
 
 def cleanup(conn: sqlite3.Connection, now: int, retention_days: int) -> None:
-    """Retenção (D61): amostras e eventos mais velhos que `retention_days` saem; roda a cada minuto."""
+    """Retenção (D61/D74): amostras e eventos dos aparelhos mais velhos que `retention_days` saem; roda a cada minuto."""
     cut = now - retention_days * 86400
-    conn.execute("DELETE FROM monitor_samples WHERE ts < ?", (cut,))
-    conn.execute("DELETE FROM monitor_events WHERE ts < ?", (cut,))
+    conn.execute("DELETE FROM encoder_samples WHERE ts < ?", (cut,))
+    conn.execute("DELETE FROM encoder_events WHERE ts < ?", (cut,))
 
 
 @dataclass(frozen=True)
@@ -213,3 +127,88 @@ def write_status(conn: sqlite3.Connection, status: StatusRow) -> None:
         conn.execute("ROLLBACK")
         raise
     conn.execute("COMMIT")
+
+
+# ---------------------------------------------------------------------------------------------- D74: aparelhos (encoders)
+@dataclass(frozen=True)
+class EncoderRow:
+    id: int
+    set_id: int
+    nome: str
+    conjunto: str
+    ts: int | None  # ts da ultima leitura (relogio do programa)
+    recebida_em: int | None  # quando o servidor a recebeu (relogio do servidor: o que vale para "parou de enviar")
+    situacao: str | None
+    bitrate_kbps: int | None
+    lost_pct: float | None
+    congestion_pct: float | None
+    fps: float | None
+    cache_pct: float | None
+    detalhe: str
+
+
+def read_encoders(conn: sqlite3.Connection) -> list[EncoderRow]:
+    """Aparelhos de donos com o recurso `monitor` (D63), com a ultima leitura crua de cada um."""
+    rows = conn.execute(
+        "SELECT e.id, e.set_id, e.name, s.name, r.ts, r.received_at, r.situacao, r.bitrate_kbps, r.lost_pct, r.congestion_pct,"
+        " r.fps, r.cache_pct, r.detalhe FROM encoder e JOIN sets s ON s.id = e.set_id JOIN users u ON u.id = s.owner_id"
+        " LEFT JOIN encoder_reading r ON r.encoder_id = e.id WHERE u.feat_monitor = 1 ORDER BY e.id"
+    ).fetchall()
+    return [EncoderRow(int(r[0]), int(r[1]), str(r[2]), str(r[3]), r[4], r[5], r[6], r[7], r[8], r[9], r[10], r[11], r[12] or "") for r in rows]
+
+
+def read_limiares_encoder(conn: sqlite3.Connection) -> dict[int, tuple[int, int, int, int, float, float]]:
+    """(bitrate_pct, bitrate_warn_pct, no_signal_s, confirm_s, lost_warn_pct, lost_bad_pct) por conjunto com linha em monitor_config."""
+    return {
+        int(r[0]): (int(r[1]), int(r[2]), int(r[3]), int(r[4]), float(r[5]), float(r[6]))
+        for r in conn.execute(
+            "SELECT set_id, bitrate_pct, bitrate_warn_pct, no_signal_s, confirm_s, lost_warn_pct, lost_bad_pct FROM monitor_config"
+        )
+    }
+
+
+def read_bitrates_recentes(conn: sqlite3.Connection, encoder_id: int, desde: int) -> list[tuple[int, int]]:
+    """Bitrates das amostras medidas (para reconstruir a mediana depois de reiniciar o worker)."""
+    return [
+        (int(r[0]), int(r[1]))
+        for r in conn.execute(
+            "SELECT ts, bitrate_kbps FROM encoder_samples WHERE encoder_id = ? AND ts >= ? AND bitrate_kbps IS NOT NULL"
+            " AND estado IN ('bom', 'atencao', 'ruim') ORDER BY ts",
+            (encoder_id, desde),
+        )
+    ]
+
+
+def write_encoder_state(conn: sqlite3.Connection, encoder_id: int, estado: str, detalhe: str, now: int) -> None:
+    """UPSERT do estado atual; as colunas do aviso por Telegram nunca sao tocadas aqui. Aparelho apagado no meio: a FK falha e e ignorada."""
+    try:
+        conn.execute(
+            "INSERT INTO encoder_state (encoder_id, estado, detalhe, updated_at) VALUES (?, ?, ?, ?)"
+            " ON CONFLICT(encoder_id) DO UPDATE SET estado = excluded.estado, detalhe = excluded.detalhe, updated_at = excluded.updated_at",
+            (encoder_id, estado, detalhe[:200], now),
+        )
+    except sqlite3.IntegrityError:
+        pass
+
+
+def write_encoder_sample(conn: sqlite3.Connection, encoder_id: int, ts: int, estado: str, r: EncoderRow | None) -> None:
+    try:
+        conn.execute(
+            "INSERT OR REPLACE INTO encoder_samples (encoder_id, ts, estado, bitrate_kbps, lost_pct, congestion_pct, fps, cache_pct)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (encoder_id, ts, estado, *((r.bitrate_kbps, r.lost_pct, r.congestion_pct, r.fps, r.cache_pct) if r else (None,) * 5)),
+        )
+    except sqlite3.IntegrityError:
+        pass
+
+
+def write_encoder_event(conn: sqlite3.Connection, encoder_id: int, ts: int, tipo: str, detalhe: str) -> None:
+    """Transição de estado do aparelho; no máximo 1000 por aparelho."""
+    try:
+        conn.execute("INSERT INTO encoder_events (encoder_id, ts, tipo, detalhe) VALUES (?, ?, ?, ?)", (encoder_id, ts, tipo, detalhe[:200]))
+    except sqlite3.IntegrityError:
+        return
+    conn.execute(
+        "DELETE FROM encoder_events WHERE encoder_id = ? AND id <= (SELECT id FROM encoder_events WHERE encoder_id = ? ORDER BY id DESC LIMIT 1 OFFSET ?)",
+        (encoder_id, encoder_id, EVENTS_KEEP_PER_LIVE),
+    )

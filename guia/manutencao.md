@@ -20,8 +20,6 @@ tar czf secrets-backup.tgz secrets
 
 Guarde o `secrets-backup.tgz` em lugar protegido: ele tem as chaves dos cookies. Para restaurar, desfaça o `tar` nos mesmos lugares e rode `docker compose up -d`.
 
-**Atualizar o yt-dlp (monitor de sinal).** O `worker-monitor` usa o yt-dlp só para descobrir a playlist HLS do YouTube, e o YouTube muda com frequência. Se as lives do YouTube passarem a aparecer como "sem dados" no monitor, atualize a versão fixada: em `worker_monitor/requirements.in` troque `yt-dlp==...` pela versão nova (de pelo menos duas semanas de idade), gere de novo os hashes com `pip-compile --allow-unsafe --generate-hashes --output-file=requirements.txt --strip-extras requirements.in` (Python 3.12, dentro de `worker_monitor/`) e refaça a instalação (`instalar --sem-segredos`), que reconstrói só essa imagem.
-
 **Ligar os alertas por Telegram (criar o bot e instalar o token).** O bot é um só, do servidor (o nome dele, por exemplo `@VitexStats_bot`, aparece no topo da tela Alertas por Telegram de cada conjunto); os usuários ligam **cada conjunto** à conversa pelo painel, com o código daquele conjunto. Quem cuida do servidor faz isto uma vez:
 
 1. No Telegram, abra a conversa com o **@BotFather** (o bot oficial de criação de bots) e envie `/newbot`. Escolha um nome (por exemplo "VitexStats") e um usuário que termine em `bot` (por exemplo `VitexStats_bot`). O BotFather responde com o **token** do bot e o link `t.me/VitexStats_bot`.

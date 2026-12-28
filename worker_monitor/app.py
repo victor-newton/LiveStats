@@ -21,8 +21,8 @@ def configure_logging() -> None:
         datefmt="%H:%M:%S",
         stream=sys.stderr,
     )
-    # Os registros das bibliotecas HTTP e do yt-dlp trazem URL assinada; não queremos nenhum.
-    for nome in ("httpx", "httpcore", "yt_dlp", "hpack"):
+    # Os registros das bibliotecas HTTP trazem a URL da API do Telegram (com o token); não queremos nenhum.
+    for nome in ("httpx", "httpcore", "hpack"):
         logging.getLogger(nome).setLevel(logging.CRITICAL)
 
 

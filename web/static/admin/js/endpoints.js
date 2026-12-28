@@ -6,7 +6,7 @@
  * @typedef {object} Endpoint
  * @property {string} label
  * @property {string} path
- * @property {boolean} [icone] mostra o interruptor "Icone" (acrescenta &icone=1 ao endereço; só estado da tela)
+ * @property {boolean} [icone] mostra o interruptor "Ícone" (acrescenta &icone=1 ao endereço; só estado da tela)
  */
 
 /** Endereços do assunto "inscritos". @returns {Endpoint[]} */
@@ -14,7 +14,7 @@ export function subscribersEndpoints() {
   return [
     { label: 'Overlay do contador', path: '/contador' },
     { label: 'Inscritos (JSON)', path: '/inscritos.json' },
-    { label: 'JSON com aparência', path: '/api/public/subscribers' },
+    { label: 'Dados em JSON (com fonte e cores)', path: '/api/public/subscribers' },
   ];
 }
 

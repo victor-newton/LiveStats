@@ -20,9 +20,9 @@ No cabeçalho, **ao vivo · há N s** mostra que os números estão chegando (fi
 
 Um **conjunto** reúne lives de qualquer plataforma que você quer mostrar juntas, por exemplo todas as transmissões de um mesmo evento. Dentro dele, as abas fixas no alto são **Visão geral · Sinal · Alertas · Chat · Links**. A **Visão geral** mostra:
 
-- quatro números: espectadores agora (com a variação dos últimos 15 minutos), likes contra a meta, pico do período e o sinal das lives;
-- o **gráfico** de espectadores e likes (de 5 minutos a toda a live; passe o mouse para ver cada minuto, ou toque e arraste no celular), com as abas **Público**, **Bitrate** e **Latência**;
-- uma **tabela de lives** com espectadores, likes, participação e sinal na mesma linha. O **⋯** de cada live copia os links, abre as configurações, abre a live na plataforma e remove a live (com **Desfazer** por 10 segundos). A seta abre os links e as configurações da live ali mesmo.
+- quatro números: espectadores agora (com a variação dos últimos 15 minutos), likes contra a meta, pico do período e o sinal dos aparelhos (encoders);
+- o **gráfico** de espectadores e likes (de 5 minutos a toda a live; passe o mouse para ver cada minuto, ou toque e arraste no celular);
+- uma **tabela de lives** com espectadores, likes, participação na mesma linha. O **⋯** de cada live copia os links, abre as configurações, abre a live na plataforma e remove a live (com **Desfazer** por 10 segundos). A seta abre os links e as configurações da live ali mesmo.
 
 **Novo conjunto** cria um conjunto; o caminho **Início › Nome** no topo deixa pular direto para outro. **Configurar conjunto** edita o nome, a meta de likes, a fonte e a cor do texto; **Adicionar live** inclui uma transmissão.
 
@@ -54,7 +54,7 @@ Quem abre o link (sem conta, em qualquer rede) vê a **prévia do overlay de ver
 
 ## Mudar a ordem das lives
 
-Arraste uma live para onde quiser: nos cartões da aba **Sinal** e nas linhas da tabela de lives da **Visão geral**. Segure o cartão (no celular, segure meio segundo parado), leve até a nova posição e solte: um espaço tracejado mostra onde ele vai cair e os outros abrem lugar. Aparece "Ordem salva". Pelo teclado, foque no cartão e use **Alt + setas**; **Esc** cancela um arrasto. Se não for possível salvar, o cartão volta ao lugar e o painel mostra o erro.
+Arraste uma live para onde quiser: nas linhas da tabela de lives da **Visão geral**. Segure a linha (no celular, segure meio segundo parado), leve até a nova posição e solte: um espaço tracejado mostra onde ele vai cair e os outros abrem lugar. Aparece "Ordem salva". Pelo teclado, foque na linha e use **Alt + setas**; **Esc** cancela um arrasto. Se não for possível salvar, a linha volta ao lugar e o painel mostra o erro.
 
 A ordem é do conjunto e vale em todas as telas do painel, mas **só no painel**: o link JSON do conjunto e os overlays continuam na ordem em que as lives foram criadas. Uma live nova entra no fim.
 
@@ -140,18 +140,17 @@ O gráfico do conjunto guarda a live inteira: 12 horas de live, 12 horas para ve
 
 ![Monitor de sinal](../docs/imagens/monitor.png)
 
-![Abas Bitrate e Latência no gráfico do conjunto](../docs/imagens/conjunto-bitrate.png)
+Mostra o sinal **que sai do seu encoder**: bitrate, frames perdidos, congestionamento, FPS e cache, lidos direto do OBS, do vMix ou da Blackmagic pelo programa para Windows **LiveStats Encoder**, que roda no computador da transmissão. O painel não mede o que cada plataforma entrega ao público.
 
-Mostra como está o sinal de cada transmissão do conjunto: bitrate, latência, FPS e resolução **do que o público recebe** (lidos da lista de vídeo HLS que a plataforma entrega, sem abrir navegador).
-
-- **Resumo na Visão geral.** O número **Sinal** no topo (e a coluna Sinal da tabela de lives) mostra o estado de cada live (Bom com o bitrate, Atenção, Ruim, Sem sinal ou Sem dados); tocar no número abre a aba **Sinal**. Se o serviço de medição parar, o painel avisa "Monitor parado". Quando o link do conjunto é do **canal** (e não de uma live específica) e o canal começa uma live nova, aparece por 6 horas "live renovada às HH:MM" na linha da live (e "Nova live detectada às HH:MM" no cartão da tela Monitor): o link foi renovado sozinho e o monitor já mede a nova live. Ao lado do logo de cada live aparece a **foto do canal** (um círculo pequeno), assim que o servidor a busca (uma vez por dia); sem foto, só o logo.
-- **Abas no gráfico do conjunto.** O gráfico grande "Espectadores e likes" tem as abas **Público**, **Bitrate** e **Latência**. Público é o gráfico de sempre. Bitrate (em Mbps, com o teto nominal tracejado) e Latência (em segundos) mostram uma linha por live, com a cor dela, no mesmo período escolhido no seletor; no cabeçalho aparecem o bitrate somado e a maior latência. O botão "Exportar PNG" fica disponível só na aba Público. Nas abas Bitrate e Latência a legenda são botões de **foco**: clique numa live para destacá-la e esmaecer as outras (clique de novo para voltar).
-- **Aba Sinal** (`/conjuntos/N/monitor`). Um cartão por live com os números atuais, o gráfico de bitrate (a linha tracejada é o teto nominal da transmissão), o de latência e a faixa de saúde ao longo do tempo. Escolha o período: última hora, 6 horas, 24 horas ou 7 dias. Os números atualizam a cada 5 segundos, só com a aba aberta e visível. No celular o cartão começa compacto (estado e números) e o botão **Gráficos** abre os gráficos.
-- **Tela cheia.** O botão **Tela cheia** abre uma tela feita para ficar aberta num segundo monitor ou na TV da régie: um bloco grande por live com estado, bitrate e latência e o gráfico de **constância** do bitrate (faixa de ±15% da mediana, média tracejada e os trechos fora da faixa em amarelo, com "Estável X% do tempo"). A borda fica amarela quando alguma live sai do normal. **Esc** fecha.
+- **Conectar um aparelho.** Na aba **Sinal** (`/conjuntos/N/monitor`), gere o PIN (ele aparece uma vez só), baixe o programa, informe o PIN e escolha OBS, vMix ou Blackmagic. O aparelho aparece sozinho; dá para renomear ou remover.
+- **Resumo na Visão geral.** O número **Sinal** no topo mostra quantos aparelhos estão bem e quantos pedem atenção; sem aparelhos ele fica neutro. Tocar no número abre a aba **Sinal**.
+- **Cartão por aparelho.** Estado (Bom, Atenção, Ruim, Sem sinal ou desconectado), números atuais, gráficos, faixa de saúde e eventos. Escolha o período, de 15 minutos a 7 dias. No celular o cartão começa compacto e o botão **Gráficos** abre os gráficos.
+- **Tela cheia.** O botão **Tela cheia** abre uma tela para um segundo monitor ou a TV da régie: um bloco por aparelho com estado, bitrate, frames perdidos e o gráfico de **constância** do bitrate. A borda fica amarela quando algum aparelho sai do normal. **Esc** fecha.
 
 ![Sinal em tela cheia](../docs/imagens/sinal-tela-cheia.png)
-- **Comparação e eventos.** Um gráfico com o bitrate de todas as lives (a legenda liga e desliga cada uma) e a lista das mudanças de estado, da mais nova para a mais antiga.
-- **Limiares do conjunto (Atenção e Ruim).** É aqui, e só aqui, que se define o que é Bom, Atenção e Ruim. Cada medida tem **dois limites**: no **bitrate**, "Atenção abaixo de (%)" (padrão 80) e "Ruim abaixo de (%)" (padrão 60), em % do normal da live; na **latência**, "Atenção acima de (s)" (padrão 10) e "Ruim acima de (s)" (padrão 20). A **barra colorida** (verde Bom, amarelo Atenção, vermelho Ruim) mostra as faixas e se ajusta enquanto você digita. "Sem sinal após (s)" e "Confirmar por (s)" valem para os dois níveis: "Confirmar por" é quanto tempo a mudança precisa durar para o sinal mudar de nível (evita alarme falso). Se um valor não fizer sentido (no bitrate, Ruim precisa ser menor que Atenção; na latência, Ruim precisa ser maior que Atenção), a tela avisa na hora e o botão **Salvar limiares** fica bloqueado. "Usar os padrões" só preenche os campos; só vale depois de **Salvar limiares**.
+
+- **Limites do sinal.** Valem para todos os aparelhos do conjunto: **Ruim** quando o bitrate cai abaixo de uma porcentagem do normal (padrão 60; Atenção abaixo de 80), **Atenção** e **Ruim** por frames perdidos (padrão 1% e 5%) e **Sem sinal** quando o aparelho fica mudo (padrão 15 segundos, que também é o mínimo). Valor incoerente bloqueia o botão **Salvar limites**; "Usar os padrões" só preenche os campos.
+
 ### Alertas por Telegram
 
 ![Alertas por Telegram](../docs/imagens/alertas-telegram.png)
@@ -169,11 +168,11 @@ O botão **Alertas por Telegram** do monitor abre `/conjuntos/N/alertas`. O bot 
 
 - **Comandos do bot** (na conversa com o bot ou no grupo; em grupo, o bot só atende comandos para ele, por exemplo `/status@VitexStats_bot`):
   - `/start CÓDIGO`: liga um conjunto à conversa (responde "Conjunto X ligado a esta conversa" e quantos conjuntos ela tem). Sem código, mostra a ajuda.
-  - `/status`: como estão as lives **dos conjuntos ligados a esta conversa**, agrupadas por conjunto (estado, bitrate, latência, FPS e o motivo quando não está bom). Conversa sem conjunto ligado recebe só a ajuda.
+  - `/status`: como estão os aparelhos **dos conjuntos ligados a esta conversa**, agrupados por conjunto (estado, bitrate, frames perdidos, FPS e o motivo quando não está bom). Conversa sem conjunto ligado recebe só a ajuda.
   - `/conjuntos`: lista numerada dos conjuntos ligados a esta conversa.
   - `/parar`: **sem nada depois, só mostra a lista numerada** (não desliga nada) e como escolher. Para desligar: `/parar 2` (pelo número; vários: `/parar 1 3` ou `/parar 1,3`), `/parar NOME-DO-CONJUNTO` (nome exato, maiúsculas não importam) ou `/parar todos`. O bot responde o que foi desligado e o que continua ligado. Número ou nome que não existe: nada é desligado e a lista aparece de novo.
   - Qualquer outro comando mostra a ajuda; conversas que não foram ligadas com um código só recebem a ajuda.
-- **Quando avisar.** Aqui você escolhe só **o que vira aviso**; os limites de Atenção e de Ruim ficam na tela Monitor (um aviso no topo do cartão leva até lá). Liga e desliga os alertas do conjunto e cada **nível**: **Atenção** (desligado por padrão: avisa mais, bom para acompanhar de perto), **Ruim**, **Sem sinal** e **voltou ao normal**. O bot avisa quando o sinal **muda para o nível** (já confirmado pelo monitor) e o interruptor desse nível está ligado. **Esperar antes de avisar** é um tempo extra que o problema precisa durar antes de a mensagem sair, e **Não repetir o mesmo aviso por** evita mensagens em sequência quando o sinal oscila. Em **Avisar sobre estas lives** dá para silenciar lives uma a uma. Nada vale até tocar em **Salvar alertas**.
+- **Quando avisar.** Aqui você escolhe só **o que vira aviso**; os limites de Atenção e de Ruim ficam na tela Monitor (um aviso no topo do cartão leva até lá). Liga e desliga os alertas do conjunto e cada **nível**: **Atenção** (desligado por padrão: avisa mais, bom para acompanhar de perto), **Ruim**, **Sem sinal** e **voltou ao normal**. O bot avisa quando o sinal **muda para o nível** (já confirmado pelo monitor) e o interruptor desse nível está ligado. **Esperar antes de avisar** é um tempo extra que o problema precisa durar antes de a mensagem sair, e **Não repetir o mesmo aviso por** evita mensagens em sequência quando o sinal oscila. Os avisos usam o nome do aparelho. Nada vale até tocar em **Salvar alertas**.
 - **Se algo falhar.** "O bot de alertas ainda não foi configurado" significa que quem cuida do servidor ainda não instalou o token do bot (veja `guia/manutencao.md`). "O código venceu" é só gerar outro. A prévia mostra como as mensagens chegam (com dados de exemplo).
 
 ## Mestre: funcionalidades por usuário
@@ -182,7 +181,7 @@ Na aba **Mestre → Usuários**, cada cartão de conta tem o bloco **Funcionalid
 
 - **Contador de inscritos**: leitura do Studio, aba e overlay do Contador.
 - **Chat unificado**: overlay do chat e coleta pelo servidor.
-- **Monitor de sinal**: telas e medição do sinal das lives.
+- **Monitor de sinal**: telas e sinal dos aparelhos (encoders).
 - **Alertas por Telegram**: bot, `/status` e avisos de queda. Só dá para ligar com o **Monitor de sinal** ligado (sem ele a chave fica desabilitada com "Ligue o Monitor de sinal primeiro"); ao desligar o Monitor, os alertas desligam junto.
 
 A chave salva ao ser clicada, com um aviso na tela. **Desligar não apaga nada** (conjuntos, conversas ligadas, configurações): ao ligar de novo, tudo volta como estava. Quem tem o recurso desligado não vê a aba, o cartão ou o botão dele; se abrir um link direto, aparece "Este recurso não está liberado para a sua conta. Fale com o administrador." O servidor também recusa o uso (e para de medir, coletar e ler para essa conta). O **mestre sempre tem todos os recursos** (o cartão dele não tem chaves).
@@ -199,7 +198,7 @@ Mostra se está tudo funcionando: o estado de cada serviço (leitura das lives, 
 
 ![Conta](../docs/imagens/conta.png)
 
-Nome, **trocar senha**, **Avisos neste navegador** (opcional: o navegador avisa quando o sinal de uma live do conjunto aberto cai; desligado por padrão, a permissão só é pedida ao ligar e nada é enviado a servidor nenhum), endereço externo do painel (se configurado), **Sair** e a **Zona de risco** com **Limpar meus dados**.
+Nome, **trocar senha**, **Avisos neste navegador** (opcional: o navegador avisa quando o sinal de um aparelho do conjunto aberto cai; desligado por padrão, a permissão só é pedida ao ligar e nada é enviado a servidor nenhum), endereço externo do painel (se configurado), **Sair** e a **Zona de risco** com **Limpar meus dados**.
 
 ## No celular
 

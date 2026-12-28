@@ -5,7 +5,7 @@
 
 import { api, errorText } from './api.js';
 import { byId, showMessage, clearMessage } from './dom.js';
-import { h } from './h.js';
+import { h, icon } from './h.js';
 import { titleTip } from './infotip.js';
 import {
   write, requestRefresh, sessionLost, isPasswordRequired, passwordRequired,
@@ -17,6 +17,7 @@ import {
 import { subsCards } from './parts.js';
 import { cartaoOverlay, cartaoJson, abrirVisual } from './visual.js';
 import { equilibrar } from './grade.js';
+import { collapse } from './collapse.js';
 import { state, subsNow, counterNeverConfigured } from './store.js';
 import {
   inheritNumbers, relTime, safeColor, toEpoch,
@@ -31,6 +32,17 @@ let channelDirty = false;
 /** Instante (s) em que o dono salvou cookies ou canal aqui; zero = nada em andamento. Vale até a 1ª leitura boa depois disso. */
 let connectingSince = 0;
 const CONNECT_TIMEOUT_S = 120;
+/** Última leitura do estado "lendo" (para a configuração abrir/fechar só quando ele muda, não a cada atualização). */
+let lendoAntes = null;
+
+/**
+ * O contador está lendo o canal com cookies aplicados e sem erro? Se não, a seção Configuração abre sozinha.
+ * @param {any} c contador (GET /api/admin/counter)
+ * @returns {boolean}
+ */
+export function contadorLendo(c) {
+  return !!c && c.auth_state === 'ok' && !!c.cookies && !!c.cookies.configured && !!c.cookies.applied && !!c.reading && !c.error_code;
+}
 
 /** Marca o começo de uma troca de sessão/canal: o painel mostra "Conectando" até o contador ler de novo. */
 function startConnecting() {
@@ -92,13 +104,13 @@ export function initInscritos() {
   R.ckMsg = h('p', { class: 'msg', id: 'cookiesMsg', role: 'status', hidden: true });
   R.ckBtn.addEventListener('click', () => void saveCookies());
   const cookieCard = h('div', { class: 'card glow-card acc-amber' },
-    h('div', { class: 'card-h' }, titleTip('h2', 'Cookies do Studio', 'O canal padrão é o descoberto pelos cookies; para ler outro canal da conta, use "Canal para ler". Para trocar de conta, envie cookies de outra conta.')),
+    h('div', { class: 'card-h' }, titleTip('h2', 'Cookies do YouTube Studio', 'O canal padrão é o descoberto pelos cookies; para ler outro canal da conta, use "Canal para ler". Para trocar de conta, envie cookies de outra conta.')),
     R.origin, R.badge,
     h('details', { class: 'steps' },
-      h('summary', { text: 'Como exportar pelo EditThisCookie' }),
+      h('summary', { text: 'Como exportar pelo EditThisCookie (extensão do Chrome)' }),
       h('ol', null,
         h('li', { text: 'No Chrome, abra studio.youtube.com logado na conta do canal.' }),
-        h('li', { text: 'Clique no ícone do EditThisCookie e em Export (seta para baixo).' }),
+        h('li', { text: 'Instale a extensão EditThisCookie (gratuita, na loja do Chrome), clique no ícone dela e em Export (seta para baixo).' }),
         h('li', { text: 'O JSON vai para a área de transferência: cole abaixo e salve.' }))),
     h('div', { class: 'field' }, h('label', { for: 'cookiesInput', text: 'JSON de cookies do EditThisCookie' }), R.area),
     h('div', { class: 'form-actions' }, R.ckBtn), R.ckMsg);
@@ -131,11 +143,19 @@ export function initInscritos() {
   equilibrar(R.links); // overlay + os 2 JSON lado a lado (D67: sem cartão sozinho numa linha)
   R.off = h('div', { class: 'card glow-card acc-amber', id: 'counterOff', hidden: true },
     h('div', { class: 'card-h' }, h('div', null, h('h2', { text: 'Contador desativado' }), h('p', { text: 'O contador de inscritos não está liberado para a sua conta. Fale com o administrador do painel.' }))));
+  // ordem: números, links (uso frequente), e por último a configuração feita uma vez (recolhível, ver render)
+  const linksCard = h('div', { class: 'card vp-secao' },
+    h('div', { class: 'vp-secao-h' }, h('h2', { text: 'Links do contador' }), h('span', { class: 'hint', text: 'o overlay para o OBS e o vMix e os dados em JSON' })), R.links);
+  const cfgBtn = h('button', { type: 'button', class: 'cfg-toggle', id: 'configToggle' },
+    h('span', { class: 'cfg-title', text: 'Configuração' }),
+    h('span', { class: 'hint', text: 'cookies do Studio e canal para ler' }),
+    h('span', { class: 'cfg-chev', 'aria-hidden': 'true' }, icon('down', 12)));
+  R.cfg = collapse(h('div', { class: 'grid-2' }, cookieCard, channelCard), 'counterConfig');
+  R.cfg.bind(cfgBtn);
+  cfgBtn.addEventListener('click', () => R.cfg.set(!R.cfg.isOpen()));
   R.body = h('div', { class: 'screen-body', id: 'counterBody' },
-    R.connect, R.cards,
-    h('div', { class: 'grid-2' }, cookieCard, channelCard),
-    h('div', { class: 'card vp-secao' },
-      h('div', { class: 'vp-secao-h' }, h('h2', { text: 'Links do contador' }), h('span', { class: 'hint', text: 'o overlay para o OBS e o vMix e os dados em JSON' })), R.links));
+    R.connect, R.cards, linksCard,
+    h('div', { class: 'card vp-secao' }, cfgBtn, R.cfg.root));
   byId('scr-inscritos').replaceChildren(
     h('div', { class: 'head' }, titleTip('h1', 'Contador', 'O canal é o descoberto pelos cookies do YouTube Studio, ou o que você escolher. Só YouTube, um canal.')),
     R.off, R.body);
@@ -147,6 +167,7 @@ export function resetInscritos() {
   linksKey = '';
   channelDirty = false;
   connectingSince = 0;
+  lendoAntes = null;
   if (!R.area) return;
   R.area.value = '';
   clearMessage(R.ckMsg);
@@ -210,7 +231,7 @@ function publicUrl(v) {
 /** Links do contador do usuário (vêm do servidor em `public`; sem eles, os caminhos do contador 1). */
 function counterLinks() {
   const pub = state.counter && state.counter.public ? state.counter.public : null;
-  const labelled = [['Overlay do contador', pub && pub.overlay], ['Inscritos (JSON)', pub && pub.json], ['JSON com aparência', pub && pub.subscribers_api]];
+  const labelled = [['Overlay do contador', pub && pub.overlay], ['Inscritos (JSON)', pub && pub.json], ['Dados em JSON (com fonte e cores)', pub && pub.subscribers_api]];
   const have = labelled.map(([label, v]) => [label, publicUrl(v)]).filter(([, u]) => u);
   if (have.length) return have;
   return subscribersEndpoints().map((ep) => [ep.label, `${state.publicBase}${ep.path}`]);
@@ -234,6 +255,9 @@ export function render(first) {
     R.cards.replaceChildren(...fresh);
   }
   const conn = isConnecting(c);
+  // configuração: fechada quando o contador já lê; aberta quando falta cookie ou há erro. Depois disso vale a escolha do dono.
+  const lendo = contadorLendo(c);
+  if (first || lendo !== lendoAntes) { lendoAntes = lendo; R.cfg.set(!lendo); }
   R.connect.hidden = !conn;
   R.cards.classList.toggle('is-connecting', conn);
   R.cards.setAttribute('aria-busy', String(conn));
@@ -258,11 +282,11 @@ export function render(first) {
     })] : [];
     const txt = typeof agora === 'number' ? agora.toLocaleString('pt-BR') : '—';
     const crus = url('Inscritos (JSON)');
-    const comAparencia = url('JSON com aparência');
+    const comAparencia = url('Dados em JSON (com fonte e cores)');
     R.links.replaceChildren(...overlayCard,
       ...(crus ? [cartaoJson({ titulo: 'Inscritos (JSON)', descricao: 'Só o número de inscritos, já formatado.', url: crus,
         campos: [['inscritos', txt]], exemplo: { inscritos: txt, raw: txt, atualizado_em: new Date().toISOString() } })] : []),
-      ...(comAparencia ? [cartaoJson({ titulo: 'JSON com aparência', descricao: 'O mesmo, com a fonte, as cores e o modelo do overlay.', url: comAparencia,
+      ...(comAparencia ? [cartaoJson({ titulo: 'Dados em JSON (com fonte e cores)', descricao: 'O mesmo, com a fonte, as cores e o modelo do overlay.', url: comAparencia,
         campos: [['inscritos', txt], ['font', vis.font], ['model', vis.model]],
         exemplo: { inscritos: txt, raw: txt, font: vis.font, text_color: vis.text_color, color: vis.color, model: vis.model } })] : []));
   }
@@ -283,7 +307,7 @@ function visualContador(c) {
 function editarContador(vis, valores) {
   abrirVisual({
     metrica: 'subs',
-    onde: 'Vale para o overlay /contador e para o JSON com aparência.',
+    onde: 'Vale para o overlay /contador e para os dados em JSON com fonte e cores.',
     atual: vis,
     valores,
     salvar: async (v, erro) => {

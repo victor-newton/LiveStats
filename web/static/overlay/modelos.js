@@ -56,7 +56,7 @@ const PERIMETRO = 289; // 2·π·46 (círculo do anel)
 
 /**
  * @typedef {'likes' | 'views' | 'subs'} Metrica
- * @typedef {{modelo: string, fonte: string, cor: string, texto: string, nome: string}} Visual
+ * @typedef {{modelo: string, fonte: string, cor: string, texto: string, nome: string, semAnimacao?: boolean}} Visual
  */
 
 /**
@@ -263,7 +263,7 @@ export function criarModelo(raiz, metrica, v) {
 
   caixa.append(rotulo, nucleo);
   raiz.replaceChildren(caixa);
-  const carrossel = criarCarrossel(numero);
+  const carrossel = criarCarrossel(numero, v.semAnimacao === true); // prévias do painel: já no valor final
   let chaveLista = '';
 
   /** @param {number} fracao 0..1 */

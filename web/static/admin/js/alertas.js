@@ -13,7 +13,7 @@ import { h } from './h.js';
 import { crumbs } from './nav.js';
 import { write, sessionLost, isPasswordRequired, passwordRequired } from './net.js';
 import { state, setById } from './store.js';
-import { hhmm, nowSec, PLATFORM_NAME } from './util.js';
+import { hhmm, nowSec } from './util.js';
 import { armedButton } from './ui.js';
 import { DEFAULT_LIMITS, fmtBitrate } from './monitor-util.js';
 
@@ -109,7 +109,7 @@ export function initAlertas() {
   scr.replaceChildren(
     h('div', { class: 'head' },
       h('div', null, R.crumbs, h('h1', { text: 'Alertas por Telegram' }),
-        h('p', { text: 'O bot do LiveStats avisa quando o sinal de uma live piora e quando volta ao normal, e responde ao comando /status a qualquer hora. Você liga conversas (privadas ou grupos) a ESTE conjunto com um código: cada conjunto tem o seu.' }))),
+        h('p', { text: 'O bot do LiveStats avisa quando o sinal de um aparelho (encoder) piora e quando volta ao normal, e responde ao comando /status a qualquer hora. Você liga conversas (privadas ou grupos) a ESTE conjunto com um código: cada conjunto tem o seu.' }))),
     R.state,
     h('div', { class: 'mon-two', id: 'tgBody', hidden: true },
       h('div', { class: 'tg-col' }, R.bot, R.link, R.form),
@@ -416,7 +416,7 @@ async function sendTest() {
 }
 
 // ------------------------------------------------------------------------------------------ regras
-/** @type {{ativo: HTMLElement, warn: HTMLElement, bad: HTMLElement, sem: HTMLElement, rec: HTMLElement, conf: HTMLInputElement, rep: HTMLInputElement, lives: Map<number, HTMLElement>} | null} */
+/** @type {{ativo: HTMLElement, warn: HTMLElement, bad: HTMLElement, sem: HTMLElement, rec: HTMLElement, conf: HTMLInputElement, rep: HTMLInputElement} | null} */
 let F = null;
 
 /** Bolinha colorida do nível (a cor nunca é a única pista: o texto do nível vem junto). @param {'warn' | 'bad' | 'sem'} kind */
@@ -442,9 +442,8 @@ function buildForm() {
     rec: sw('Avisar quando voltar ao normal', r.avisar_recuperacao, refreshPreview),
     conf: numberField('tgConfirm', 'Segundos para esperar antes de avisar', 0, 300, String(r.confirmar_s)),
     rep: numberField('tgRepeat', 'Minutos sem repetir o aviso', 0, 120, String(r.repetir_min)),
-    lives: new Map(),
   };
-  const goMonitor = h('button', { type: 'button', class: 'crumb-link', id: 'tgGoMonitor', text: 'Monitor de sinal › Limiares do conjunto' });
+  const goMonitor = h('button', { type: 'button', class: 'crumb-link', id: 'tgGoMonitor', text: 'Monitor de sinal › Limites do sinal' });
   goMonitor.addEventListener('click', () => {
     const id = state.route.setId;
     if (id !== null) navigateTo({ screen: 'monitor', setId: id, focus: null, userId: state.route.userId ?? null });
@@ -454,22 +453,12 @@ function buildForm() {
     h('p', { class: 'tg-note', id: 'tgLimNote' }, 'Os limites de Atenção e de Ruim são ajustados na tela ', goMonitor, '. Aqui você escolhe só o que vira aviso.'),
     rule('Alertas ligados neste conjunto', 'Desligado: o bot não envia nenhum aviso deste conjunto (o /status continua funcionando).', null, '', F.ativo),
     levelRule('warn', 'Avisar quando ficar em Atenção', 'Mais avisos. Bom para acompanhar de perto.', F.warn),
-    levelRule('bad', 'Avisar quando ficar Ruim', 'Bitrate muito baixo ou latência muito alta.', F.bad),
+    levelRule('bad', 'Avisar quando ficar Ruim', 'Bitrate muito baixo ou muitos frames perdidos.', F.bad),
     levelRule('sem', 'Avisar quando ficar Sem sinal', 'A transmissão parou de enviar vídeo.', F.sem),
     rule('Avisar quando voltar ao normal', 'Uma mensagem curta com quanto tempo o problema durou.', null, '', F.rec),
     rule('Esperar antes de avisar', 'O problema precisa durar esse tempo. Evita aviso por oscilação curta.', F.conf, 's', null),
     rule('Não repetir o mesmo aviso por', 'Enquanto o problema continuar ou voltar e cair de novo.', F.rep, 'min', null));
 
-  const liveRows = d.lives.map((/** @type {any} */ l) => {
-    const t = sw(`Avisar sobre ${l.nome}`, l.avisar, refreshPreview);
-    F.lives.set(l.live_id, t);
-    return h('div', { class: 'tg-rule' },
-      h('div', { class: 'tg-rule-t' }, h('span', { class: 'tg-live', text: `${PLATFORM_NAME[/** @type {keyof typeof PLATFORM_NAME} */ (l.plataforma)] || l.plataforma} · ${l.nome}` })),
-      h('div', { class: 'tg-rule-c' }, t));
-  });
-  const lives = h('section', { class: 'card glow-card acc-indigo', id: 'tgLives', 'aria-labelledby': 'tgLivesT' },
-    h('div', { class: 'card-title' }, h('span', { id: 'tgLivesT' }, 'Avisar sobre estas lives')),
-    ...(liveRows.length ? liveRows : [h('p', { class: 'empty', text: 'Este conjunto ainda não tem lives.' })]));
 
   const save = /** @type {HTMLButtonElement} */ (h('button', { type: 'button', class: 'btn btn-primary', id: 'tgSave', text: 'Salvar alertas' }));
   save.addEventListener('click', () => void saveRules(save));
@@ -478,10 +467,10 @@ function buildForm() {
     h('summary', { class: 'card-title' }, h('span', { id: 'tgCmdsT' }, 'Comandos do bot'), h('span', { class: 'hint', text: 'toque para ver' })),
     h('dl', { class: 'tg-cmds' },
       h('dt', null, h('code', { text: '/start CÓDIGO' })), h('dd', { text: 'Liga um conjunto a esta conversa. Cada conjunto tem o seu código: envie um para cada conjunto, eles se somam. Em grupo: /start@NOME_DO_BOT CÓDIGO.' }),
-      h('dt', null, h('code', { text: '/status' })), h('dd', { text: 'Mostra como estão as lives dos conjuntos ligados a esta conversa: estado, bitrate, latência e FPS. Só responde em conversas ligadas e só com os conjuntos ligados a elas.' }),
+      h('dt', null, h('code', { text: '/status' })), h('dd', { text: 'Mostra como estão os aparelhos dos conjuntos ligados a esta conversa: estado, bitrate, frames perdidos e FPS. Só responde em conversas ligadas e só com os conjuntos ligados a elas.' }),
       h('dt', null, h('code', { text: '/conjuntos' })), h('dd', { text: 'Lista os conjuntos ligados a esta conversa.' }),
       h('dt', null, h('code', { text: '/parar' })), h('dd', { text: 'Sem nada depois, só mostra a lista numerada. Para desligar: /parar 2, /parar 1 3, /parar NOME-DO-CONJUNTO ou /parar todos.' })));
-  R.form.replaceChildren(cmds, rules, lives, h('div', { class: 'tg-actions' }, save), R.msg);
+  R.form.replaceChildren(cmds, rules, h('div', { class: 'tg-actions' }, save), R.msg);
 }
 
 /** Lê e valida um campo numérico; devolve null (e marca o campo) se estiver fora do intervalo. @param {HTMLInputElement} input @param {string} label @param {string[]} bad */
@@ -514,10 +503,9 @@ async function saveRules(save) {
   const on = (/** @type {HTMLElement} */ b) => b.getAttribute('aria-checked') === 'true';
   save.disabled = true;
   try {
-    const mudas = [...F.lives].filter(([, b]) => !on(b)).map(([i]) => i);
     const resp = await write('PUT', `/api/monitor/${id}/alertas`, {
       ativo: on(F.ativo), avisar_atencao: on(F.warn), avisar_ruim: on(F.bad), avisar_sem_sinal: on(F.sem), avisar_recuperacao: on(F.rec),
-      confirmar_s: conf, repetir_min: rep, lives_mudas: mudas,
+      confirmar_s: conf, repetir_min: rep,
     }, R.msg);
     if (!resp) return;
     cfg.data = { ...cfg.data, ...resp.data, limiares: cfg.data.limiares };
@@ -535,21 +523,19 @@ const FMT = (/** @type {number} */ n) => String(n).replace('.', ',');
 function refreshPreview() {
   if (!cfg) return;
   const on = (/** @type {HTMLElement | undefined} */ b) => !F || !b || b.getAttribute('aria-checked') === 'true';
-  const first = cfg.data.lives[0];
-  const plat = first ? (PLATFORM_NAME[/** @type {keyof typeof PLATFORM_NAME} */ (first.plataforma)] || first.plataforma) : 'Twitch';
-  const nome = first ? first.nome : 'canal_exemplo';
+  const nome = 'OBS · ILHA-PC'; // exemplo: o aviso usa o nome do aparelho (encoder)
   const set = String(cfg.data.conjunto.nome);
   const lim = cfg.data.limiares || { ...DEFAULT_LIMITS };
   const hh = hhmm(nowSec());
   const head = (/** @type {string} */ icon, /** @type {string} */ titulo, /** @type {string} */ motivo) =>
-    `${icon} ${titulo} — ${plat} · ${nome}\nConjunto: ${set}\n${motivo}\nDesde ${hhmm(nowSec(), true)}`;
+    `${icon} ${set} — "${nome}" ${titulo}\n${motivo}\nDesde ${hhmm(nowSec(), true)}`;
   const bubbles = [];
-  if (on(F?.warn)) bubbles.push(['out', head('🟡', 'Atenção', `latência de ${FMT(lim.latency_s + 2)} s`)]);
-  if (on(F?.bad)) bubbles.push(['out', head('🔴', 'Sinal ruim', `bitrate em ${FMT(Math.max(1, lim.bitrate_pct - 15))}% da mediana recente`)]);
-  if (on(F?.sem)) bubbles.push(['out', head('⚫', 'Sem sinal', `sem segmento novo há ${FMT(lim.no_signal_s + 1)} s`)]);
-  if (on(F?.rec)) bubbles.push(['out', `🟢 ${plat} · ${nome}: sinal normal de novo\nFicou 3 min com o sinal ruim.`]);
+  if (on(F?.warn)) bubbles.push(['out', head('🟡', 'em estado Atenção', `Frames perdidos ${FMT((lim.lost_warn_pct ?? 1) + 1)}%`)]);
+  if (on(F?.bad)) bubbles.push(['out', head('🔴', 'em estado Ruim', `Bitrate em ${FMT(Math.max(1, lim.bitrate_pct - 15))}% do normal`)]);
+  if (on(F?.sem)) bubbles.push(['out', head('⚫', 'parou de enviar dados', `Sem leitura nova há ${FMT(lim.no_signal_s + 1)} s. Pode ser o programa fechado, o computador desligado ou a internet.`)]);
+  if (on(F?.rec)) bubbles.push(['out', `🟢 ${set} — "${nome}" voltou ao normal\nFicou 3 min com o sinal ruim.`]);
   bubbles.push(['in', '/status']);
-  bubbles.push(['out', `${set} · 1 de ${Math.max(1, cfg.data.lives.length)} lives no ar\n🟢 ${plat} · ${nome} — ${fmtBitrate(5200)} · 3,1 s · 60 fps\nAtualizado às ${hh}`]);
+  bubbles.push(['out', `${set} · 1 aparelho conectado\n🟢 ${nome} — ${fmtBitrate(8010)} · perdidos 0% · 60 fps\nAtualizado às ${hh}`]);
   bubbles.push(['in', '/conjuntos']);
   bubbles.push(['out', `Conjuntos ligados a esta conversa:\n1. ${set}\n2. Outro conjunto`]);
   bubbles.push(['in', '/parar']);
@@ -563,5 +549,5 @@ function refreshPreview() {
     h('div', { class: 'tg-chat', id: 'tgBubbles' }, ...bubbles.map(([kind, text]) => h('div', { class: `tg-bubble ${kind === 'in' ? 'me' : ''}` },
       ...(kind === 'in' ? [] : [h('b', { text: 'LiveStats' })]), h('div', { class: 'tg-txt', text }), h('time', { text: hh })))),
     h('p', { class: 'hint', id: 'tgPrevNote', text: `Avisa: ${niveis.length ? niveis.join(', ') : 'nenhum nível'}. Espera ${esperar} s antes de avisar.` }),
-    h('p', { class: 'hint', text: 'Exemplos com dados de mentira. As mensagens de verdade usam o nome da sua live e os números medidos, e só falam dos conjuntos ligados à conversa.' }));
+    h('p', { class: 'hint', text: 'Exemplos com dados de mentira. As mensagens de verdade usam o nome do aparelho e os números medidos, e só falam dos conjuntos ligados à conversa.' }));
 }

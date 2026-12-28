@@ -12,6 +12,7 @@ from pydantic import (
     ConfigDict,
     Field,
     StrictBool,
+    StrictFloat,
     StrictInt,
     StrictStr,
     field_validator,
@@ -384,23 +385,24 @@ def sanitize_errors(errors: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return clean
 
 
-# D61: limiares do monitor de sinal por conjunto (todos obrigatorios; intervalos iguais aos CHECK de ``monitor_config``).
+# D61/D74: limiares do monitor por conjunto (intervalos iguais aos CHECK de ``monitor_config``).
 class MonitorLimiares(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     bitrate_pct: Annotated[StrictInt, Field(ge=10, le=100)]  # D64: limite de RUIM (abaixo de X % da mediana)
     bitrate_warn_pct: Annotated[StrictInt, Field(ge=10, le=100)]  # D64: limite de ATENCAO (> bitrate_pct)
-    latency_s: Annotated[StrictInt, Field(ge=1, le=120)]  # limite de ATENCAO (acima de X s)
-    latency_bad_s: Annotated[StrictInt, Field(ge=1, le=240)]  # D64: limite de RUIM (> latency_s)
-    no_signal_s: Annotated[StrictInt, Field(ge=2, le=120)]
+    no_signal_s: Annotated[StrictInt, Field(ge=15, le=120)]  # D74: o programa envia a cada 2 s; minimo 15 s
     confirm_s: Annotated[StrictInt, Field(ge=0, le=120)]
+    # D74 (monitor do encoder): perda de frames, em %. Opcionais: sem o campo o valor ja gravado (ou o padrao 1 / 5) e mantido.
+    lost_warn_pct: Annotated[StrictInt | StrictFloat, Field(ge=0, le=100)] | None = None  # ATENCAO acima de X %
+    lost_bad_pct: Annotated[StrictInt | StrictFloat, Field(ge=0, le=100)] | None = None  # RUIM acima de X % (maior que o de Atencao)
 
     @model_validator(mode="after")
     def _coerente(self) -> "MonitorLimiares":
         if self.bitrate_warn_pct <= self.bitrate_pct:
             raise ValueError("No bitrate, o limite de Atenção precisa ser maior que o de Ruim")
-        if self.latency_bad_s <= self.latency_s:
-            raise ValueError("Na latência, o limite de Ruim precisa ser maior que o de Atenção")
+        if self.lost_warn_pct is not None and self.lost_bad_pct is not None and self.lost_bad_pct <= self.lost_warn_pct:
+            raise ValueError("Nos frames perdidos, o limite de Ruim precisa ser maior que o de Atenção")
         return self
 
 
@@ -415,7 +417,6 @@ class TelegramAlertas(BaseModel):
     avisar_recuperacao: StrictBool
     confirmar_s: Annotated[StrictInt, Field(ge=0, le=300)]  # "esperar antes de avisar"
     repetir_min: Annotated[StrictInt, Field(ge=0, le=120)]
-    lives_mudas: Annotated[list[Annotated[StrictInt, Field(ge=1, le=2**53)]], Field(max_length=64)]
 
 
 class TelegramTeste(BaseModel):

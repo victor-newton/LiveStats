@@ -26,10 +26,12 @@ _SHARED_READ = {
     "set_chat",
     # v6, D43: a api le tudo do historico e da saude
     "live_samples", "set_peaks", "subscriber_samples", "live_reads", "health_minutes", "events",
-    # v11, D61: monitor de sinal (o worker-monitor grava; a api le e grava so os limiares por conjunto)
-    "monitor_config", "monitor_live", "monitor_samples", "monitor_events",
+    # v11, D61: limiares do monitor por conjunto (a api grava); v21 (D74): as tabelas monitor_live/samples/events sairam
+    "monitor_config",
+    # v20, D74: monitor do encoder (a api escreve pin/aparelho/leitura; so o worker-monitor escreve estado/amostras/eventos)
+    "encoder_pin", "encoder", "encoder_reading", "encoder_state", "encoder_samples", "encoder_events",
     # v12, D62: alertas por Telegram (o worker-monitor entrega; a api le o estado e grava codigos, regras e pedidos de teste)
-    "telegram_bot", "telegram_links", "telegram_codes", "telegram_config", "telegram_live_mute", "telegram_state", "telegram_outbox",
+    "telegram_bot", "telegram_links", "telegram_codes", "telegram_config", "telegram_outbox",
 }
 _SHARED_WRITE = {
     # tabela -> acoes permitidas
@@ -51,17 +53,19 @@ _SHARED_WRITE = {
     "live_reads": {sqlite3.SQLITE_DELETE},
     "set_peaks": {sqlite3.SQLITE_DELETE},
     "events": {sqlite3.SQLITE_INSERT, sqlite3.SQLITE_DELETE},  # D43: so eventos source='api' (a poda dos 500 e feita com WHERE source='api')
-    # D61: limiares por conjunto (escritos pela api); o resto do monitor so e apagado em CASCADE com a live/conjunto
+    # D61: limiares por conjunto (escritos pela api)
     "monitor_config": {sqlite3.SQLITE_INSERT, sqlite3.SQLITE_UPDATE, sqlite3.SQLITE_DELETE},
-    "monitor_live": {sqlite3.SQLITE_DELETE},
-    "monitor_samples": {sqlite3.SQLITE_DELETE},
-    "monitor_events": {sqlite3.SQLITE_DELETE},
+    # D74: a api cuida do PIN, dos aparelhos e da ultima leitura; estado, amostras e eventos so sao apagados em CASCADE
+    "encoder_pin": {sqlite3.SQLITE_INSERT, sqlite3.SQLITE_UPDATE, sqlite3.SQLITE_DELETE},
+    "encoder": {sqlite3.SQLITE_INSERT, sqlite3.SQLITE_UPDATE, sqlite3.SQLITE_DELETE},
+    "encoder_reading": {sqlite3.SQLITE_INSERT, sqlite3.SQLITE_UPDATE, sqlite3.SQLITE_DELETE},
+    "encoder_state": {sqlite3.SQLITE_DELETE},
+    "encoder_samples": {sqlite3.SQLITE_DELETE},
+    "encoder_events": {sqlite3.SQLITE_DELETE},
     # D62: a api grava codigos, regras e pedidos de teste; desliga conversas; o resto so e apagado em CASCADE
     "telegram_links": {sqlite3.SQLITE_DELETE},
     "telegram_codes": {sqlite3.SQLITE_INSERT, sqlite3.SQLITE_DELETE},
     "telegram_config": {sqlite3.SQLITE_INSERT, sqlite3.SQLITE_UPDATE, sqlite3.SQLITE_DELETE},
-    "telegram_live_mute": {sqlite3.SQLITE_INSERT, sqlite3.SQLITE_DELETE},
-    "telegram_state": {sqlite3.SQLITE_DELETE},
     "telegram_outbox": {sqlite3.SQLITE_INSERT, sqlite3.SQLITE_DELETE},
 }
 # A api so GRAVA o texto cifrado; nunca le de volta.
@@ -161,7 +165,7 @@ _COOKIE_SETS_ADDED_COLUMNS = (  # versao 4 (D37)
     ("source", "TEXT NOT NULL DEFAULT 'admin' CHECK (source IN ('admin', 'worker'))"),
     ("renewed_from", "INTEGER CHECK (renewed_from IS NULL OR renewed_from >= 1)"),
 )
-SCHEMA_VERSION = "19"
+SCHEMA_VERSION = "21"
 _MODEL_LIKES_DDL = "TEXT NOT NULL DEFAULT 'padrao' CHECK (model_likes IN ('padrao', 'placa', 'linha', 'divisor', 'capsula', 'anel', 'vidro', 'placar'))"
 _MODEL_VIEWS_DDL = (
     "TEXT NOT NULL DEFAULT 'padrao' CHECK (model_views IN "
@@ -397,7 +401,7 @@ def _pre_migrate_telegram(conn: sqlite3.Connection, schema_sql: str) -> None:
       dono; precisa religar por conjunto). ``owner_id``, tipo, nome e criado_em se mantem.
     * ``telegram_outbox`` ganha ``set_id`` (NULL nas antigas); alertas antigos ainda na fila sao descartados (sem conjunto, nao ha
       como saber para quem podem ir).
-    O estado de aviso/cooldown (``telegram_state``) ja e por live, logo por conjunto: nao muda.
+    O estado de aviso/cooldown por live (``telegram_state``) saiu na v21 (D74).
     """
     links = _columns(conn, "telegram_links")
     codes = _columns(conn, "telegram_codes")
@@ -435,8 +439,8 @@ def _migrate_features(conn: sqlite3.Connection) -> None:
 def _migrate_limites(conn: sqlite3.Connection) -> None:
     """v13 -> v14 (D64): limites do monitor num lugar so, com Atencao e Ruim; o Telegram so escolhe o que avisa. Idempotente.
 
-    * ``monitor_config`` ganha ``bitrate_warn_pct`` e ``latency_bad_s``. Quem ja tinha linha recebe o que o comportamento antigo fazia
-      (Atencao = Ruim + 20 pontos; latencia ruim = o dobro da de Atencao), para nada mudar de uma hora para outra.
+    * ``monitor_config`` ganha ``bitrate_warn_pct``. Quem ja tinha linha recebe o que o comportamento antigo fazia
+      (Atencao = Ruim + 20 pontos), para nada mudar de uma hora para outra. (``latency_bad_s`` saiu na v21, D74: nao e mais criada.)
     * ``telegram_config`` ganha ``on_warn`` e ``on_bad``: ``on_bad`` herda ``on_bitrate OR on_latency`` e ``on_warn`` nasce desligado.
       ``on_bitrate``/``on_latency`` ficam na tabela, sem uso.
     Os valores de compatibilidade so sao gravados na passada em que a coluna e adicionada (nunca religa o que o usuario desligou depois).
@@ -445,9 +449,6 @@ def _migrate_limites(conn: sqlite3.Connection) -> None:
     if mon and "bitrate_warn_pct" not in mon:
         conn.execute("ALTER TABLE monitor_config ADD COLUMN bitrate_warn_pct INTEGER NOT NULL DEFAULT 80 CHECK (bitrate_warn_pct BETWEEN 10 AND 100)")
         conn.execute("UPDATE monitor_config SET bitrate_warn_pct = MIN(100, bitrate_pct + 20)")
-    if mon and "latency_bad_s" not in mon:
-        conn.execute("ALTER TABLE monitor_config ADD COLUMN latency_bad_s INTEGER NOT NULL DEFAULT 20 CHECK (latency_bad_s BETWEEN 1 AND 240)")
-        conn.execute("UPDATE monitor_config SET latency_bad_s = MAX(latency_s * 2, latency_s + 1)")
     tel = _columns(conn, "telegram_config")
     if tel and "on_warn" not in tel:
         conn.execute("ALTER TABLE telegram_config ADD COLUMN on_warn INTEGER NOT NULL DEFAULT 0 CHECK (on_warn IN (0, 1))")
@@ -455,13 +456,6 @@ def _migrate_limites(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE telegram_config ADD COLUMN on_bad INTEGER NOT NULL DEFAULT 1 CHECK (on_bad IN (0, 1))")
         if "on_bitrate" in tel and "on_latency" in tel:
             conn.execute("UPDATE telegram_config SET on_bad = CASE WHEN on_bitrate = 1 OR on_latency = 1 THEN 1 ELSE 0 END")
-
-
-def _migrate_renovada(conn: sqlite3.Connection) -> None:
-    """v14 -> v15 (D65): ``monitor_live.renovada_em`` (epoch; NULL = nunca) diz quando o canal passou a medir uma live nova. Idempotente."""
-    mon = _columns(conn, "monitor_live")
-    if mon and "renovada_em" not in mon:
-        conn.execute("ALTER TABLE monitor_live ADD COLUMN renovada_em INTEGER")
 
 
 def _migrate_ui_pos(conn: sqlite3.Connection) -> None:
@@ -516,6 +510,37 @@ def _migrate_visual(conn: sqlite3.Connection, schema_sql: str) -> None:
         _rebuild(conn, "set_chat", _ddl_from_schema(schema_sql, "set_chat"), copied)
 
 
+def _migrate_encoder(conn: sqlite3.Connection) -> None:
+    """v19 -> v20 (D74): ``monitor_config`` ganha ``lost_warn_pct`` (1) e ``lost_bad_pct`` (5); as tabelas ``encoder_*`` vem do esquema. Idempotente."""
+    mon = _columns(conn, "monitor_config")
+    if mon and "lost_warn_pct" not in mon:
+        conn.execute("ALTER TABLE monitor_config ADD COLUMN lost_warn_pct REAL NOT NULL DEFAULT 1 CHECK (lost_warn_pct BETWEEN 0 AND 100)")
+    if mon and "lost_bad_pct" not in mon:
+        conn.execute("ALTER TABLE monitor_config ADD COLUMN lost_bad_pct REAL NOT NULL DEFAULT 5 CHECK (lost_bad_pct BETWEEN 0 AND 100)")
+
+
+def _migrate_sem_plataforma(conn: sqlite3.Connection, schema_sql: str) -> None:
+    """v20 -> v21 (D74): a medicao por plataforma foi removida. Apaga as tabelas por live que ficaram sem uso (``monitor_live``,
+    ``monitor_samples``, ``monitor_events``, ``telegram_live_mute``, ``telegram_state``; o historico delas nao e usado por nada) e
+    recria ``monitor_config`` sem as colunas de latencia e com ``no_signal_s`` de padrao e minimo 15 (valores menores sobem para 15;
+    as demais colunas sao preservadas). Mantem ``encoder_*``.
+    Idempotente; roda dentro da transacao de ``_migrate_shared``. ``telegram_config.on_bitrate/on_latency`` (sem uso desde a v14) ficam.
+    """
+    for tabela in ("telegram_state", "telegram_live_mute", "monitor_events", "monitor_samples", "monitor_live"):
+        conn.execute(f"DROP TABLE IF EXISTS {tabela}")  # noqa: S608 (constantes)
+    atual = _table_sql(conn, "monitor_config")
+    antigas = _columns(conn, "monitor_config") & {"latency_s", "latency_bad_s"}
+    if atual is not None and (antigas or "BETWEEN 15 AND 120" not in atual):
+        # o CHECK novo recusa valores < 15: sobem ainda na tabela antiga (que aceita 15), antes da copia
+        conn.execute("UPDATE monitor_config SET no_signal_s = 15 WHERE no_signal_s < 15")
+        _rebuild(
+            conn,
+            "monitor_config",
+            _ddl_from_schema(schema_sql, "monitor_config"),
+            "set_id, bitrate_pct, no_signal_s, confirm_s, updated_at, bitrate_warn_pct, lost_warn_pct, lost_bad_pct",
+        )
+
+
 def _migrate_settings_to_counter(conn: sqlite3.Connection) -> None:
     """A aparencia do contador (``settings.subs_font/subs_text_color``) vai para ``counters(1)``; ``settings`` deixa de existir."""
     if _table_sql(conn, "settings") is None:
@@ -568,9 +593,10 @@ def _migrate_shared(conn: sqlite3.Connection, schema_sql: str) -> None:
         _migrate_monitor(conn, schema_sql)
         _migrate_features(conn)
         _migrate_limites(conn)
-        _migrate_renovada(conn)
         _migrate_ui_pos(conn)
         _migrate_visual(conn, schema_sql)
+        _migrate_encoder(conn)
+        _migrate_sem_plataforma(conn, schema_sql)
         _migrate_settings_to_counter(conn)
         version = conn.execute("SELECT value FROM schema_meta WHERE key = 'schema_version'").fetchone()
         if version is not None and version[0] != SCHEMA_VERSION:

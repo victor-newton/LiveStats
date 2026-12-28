@@ -28,6 +28,9 @@ from .coord import public_router as coord_public_router
 from .routes_admin import login_router
 from .routes_admin import router as admin_router
 from .routes_master import router as master_router
+from .routes_encoder import admin_router as encoder_admin_router
+from .routes_encoder import agent_router as encoder_agent_router
+from .routes_encoder import monitor_router as encoder_monitor_router
 from .routes_monitor import router as monitor_router
 from .routes_public import router as public_router
 from .routes_telegram import router as telegram_router
@@ -109,6 +112,9 @@ def create_app(environ: Mapping[str, str] | None = None, clock: Clock | None = N
     app.include_router(login_router)
     app.include_router(master_router)  # antes do admin: a rota pega-tudo do admin e a ultima
     app.include_router(monitor_router)  # D61: /api/monitor/*, sessao obrigatoria como o admin
+    app.include_router(encoder_monitor_router)  # D74: /api/monitor/{conjunto}/encoders*
+    app.include_router(encoder_agent_router)  # D74: entrada publica do programa do encoder (PIN)
+    app.include_router(encoder_admin_router)  # D74: PIN e aparelhos no painel (antes do pega-tudo do admin)
     app.include_router(telegram_router)  # D62: /api/telegram/*
     app.include_router(coord_public_router)  # D69: /api/coord (link da coordenacao, sem sessao)
     app.include_router(coord_admin_router)  # D69: links da coordenacao no painel (antes do pega-tudo do admin)

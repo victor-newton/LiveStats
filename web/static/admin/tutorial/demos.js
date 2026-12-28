@@ -91,7 +91,7 @@ const TELA = '<div class="mbar"><div><span class="mut mini-crumb">Conjuntos › 
 /** @type {Record<string, () => Player>} */
 export const DEMOS = {
   apagar() {
-    return motor(`${TELA}<div class="mgrid" id="conteudo"><div class="mcard"><b>Espectadores e likes</b><div class="mplot"></div></div><div class="mcard"><b>Sinal das transmissões</b><div class="mlist"><div class="mlive"><span><i class="dot yt"></i>Gaules</span><span class="ok">Bom</span></div><div class="mlive"><span><i class="dot tw"></i>Alanzoka</span><span class="ok">Bom</span></div></div></div></div>`
+    return motor(`${TELA}<div class="mgrid" id="conteudo"><div class="mcard"><b>Espectadores e likes</b><div class="mplot"></div></div><div class="mcard"><b>Lives do conjunto</b><div class="mlist"><div class="mlive"><span><i class="dot yt"></i>Gaules</span><span class="ok">No ar</span></div><div class="mlive"><span><i class="dot tw"></i>Alanzoka</span><span class="ok">No ar</span></div></div></div></div>`
       + '<div class="mdlg" id="dlg"><b class="mt">Configurar conjunto</b><span class="mut">Nome</span><div class="mfield">Maratona</div><span class="mut">Meta de likes do conjunto</span><div class="mfield">15.000</div><div class="mfoot"><span class="mbtn dg" id="del">Apagar conjunto</span><span class="mbtn">Cancelar</span><span class="mbtn pri">Salvar</span></div></div><div class="mtoast" id="toast">Conjunto apagado</div>', [
       { n: '1', c: 'Abra o conjunto que quer apagar.', t: 1200, f: (x) => x.ir('h5') },
       { n: '2', c: 'Clique em <b>Configurar conjunto</b>.', t: 1300, f: (x) => { x.ir('#cfg'); setTimeout(() => { x.q('#cfg').classList.add('hot'); x.clica(); }, 700); } },
@@ -132,7 +132,7 @@ export const DEMOS = {
   reordenar() {
     /** @param {string} id @param {string} nome @param {string} cor @param {number} span */
     const t = (id, nome, cor, span) => `<div class="tl s${span}" id="${id}"><b><i class="dot ${cor}"></i>${nome}</b><small>Bom · 4,2 Mbps</small></div>`;
-    return motor(`<b>Sinal das transmissões</b><div class="tiles" id="tiles">${t('a', 'Gaules', 'yt', 2)}${t('b', 'Alanzoka', 'tw', 2)}${t('c', 'Gabepeixe', 'kk', 2)}${t('d', 'Cazé TV', 'yt', 3)}</div><div class="mtoast" id="toast">Ordem salva</div>`, [
+    return motor(`<b>Lives do conjunto</b><div class="tiles" id="tiles">${t('a', 'Gaules', 'yt', 2)}${t('b', 'Alanzoka', 'tw', 2)}${t('c', 'Gabepeixe', 'kk', 2)}${t('d', 'Cazé TV', 'yt', 3)}</div><div class="mtoast" id="toast">Ordem salva</div>`, [
       { n: '1', c: 'Segure o cartão que quer mudar de lugar.', t: 1300, f: (x) => { x.ir('#a'); setTimeout(() => { x.clica(); x.q('#a').classList.add('lift'); }, 700); } },
       { n: '2', c: 'Arraste. Os outros abrem espaço e o tracejado mostra onde ele cai.', t: 1700, f: (x) => {
         const a = x.q('#a');

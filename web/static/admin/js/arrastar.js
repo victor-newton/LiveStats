@@ -24,7 +24,7 @@ const BORDA_ROLAGEM = 64;
 const INTERATIVO = 'a[href], button, input, select, textarea, label, summary, [role="button"], [role="switch"], [role="slider"], [contenteditable=""], [contenteditable="true"], [data-sem-arrasto]';
 const DICA_SR = 'Para mudar a ordem com o teclado, segure Alt e use as setas. Com o mouse, arraste o cartão.';
 
-/** @type {Set<HTMLElement>} contêineres com arrasto em andamento */
+/** @type {Set<HTMLElement>} contêineres com arrasto em andamento ou troca pelo teclado ainda não gravada */
 const emArrasto = new Set();
 /** @type {HTMLElement | null} */
 let anuncio = null;
@@ -42,8 +42,8 @@ export function arrastando() {
  * @param {HTMLElement[]} want
  */
 export function sincronizar(container, want) {
-  if (emArrasto.has(container)) return;
   const have = [...container.children];
+  if (emArrasto.has(container) && have.length) return; // (vazio = a tela trocou de conjunto: monta a lista nova)
   if (want.length !== have.length || want.some((n, i) => n !== have[i])) container.replaceChildren(...want);
 }
 
@@ -384,6 +384,8 @@ export function arrastavel(container, o) {
   let salvarEm = null;
   /** @type {number[] | null} */
   let antesTeclado = null;
+  /** @type {number | null} */
+  let setTeclado = null;
 
   /** @param {KeyboardEvent} e */
   function tecla(e) {
@@ -399,7 +401,8 @@ export function arrastavel(container, o) {
     const j = i + delta;
     e.preventDefault();
     if (j < 0 || j >= lista.length) { anunciar(`${o.rotulo(card)} já está na posição ${i + 1} de ${lista.length}.`); return; }
-    if (antesTeclado === null) antesTeclado = idsAtuais();
+    if (antesTeclado === null) { antesTeclado = idsAtuais(); setTeclado = o.setId(); }
+    emArrasto.add(container); // até gravar, a leitura periódica não devolve a ordem antiga (perdia a troca e o foco)
     flip(() => {
       container.insertBefore(card, delta > 0 ? lista[j].nextSibling : lista[j]);
       reequilibrar(container);
@@ -412,7 +415,8 @@ export function arrastavel(container, o) {
       salvarEm = null;
       const antes = antesTeclado || [];
       antesTeclado = null;
-      gravar(antes);
+      if (!drag) emArrasto.delete(container);
+      if (o.setId() === setTeclado) gravar(antes);
     }, SALVAR_TECLADO_MS);
   }
 
@@ -442,6 +446,7 @@ export function arrastavel(container, o) {
   return {
     destroy() {
       limparOuvintes();
+      if (salvarEm !== null) clearTimeout(salvarEm);
       mo.disconnect();
       container.removeEventListener('pointerdown', descer);
       container.removeEventListener('keydown', tecla);

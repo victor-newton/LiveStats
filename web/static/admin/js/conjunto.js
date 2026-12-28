@@ -1,8 +1,8 @@
 // @ts-check
-// Tela do conjunto (aba Visão geral, redesenho do painel): 4 números (espectadores, likes contra a meta, pico do período e sinal),
-// gráfico (Público | Bitrate | Latência) e UMA tabela de lives: espectadores, participação e sinal na mesma linha, com ⋯ (copiar
+// Tela do conjunto (aba Visão geral, redesenho do painel): 4 números (espectadores, likes contra a meta, pico do período e sinal dos encoders),
+// gráfico de público e UMA tabela de lives: espectadores e participação na mesma linha, com ⋯ (copiar
 // links, aparência e configurações, abrir na plataforma, remover com Desfazer) e o painel de links e configurações que expande.
-// Chat, Links e Sinal têm abas próprias. A rosca, os chips e o cartão "Sinal das transmissões" saíram (repetiam a mesma live).
+// Chat, Links e Sinal têm abas próprias. O sinal é o dos aparelhos (encoders) do conjunto, não o de cada live (D74).
 // Dados do servidor só entram por textContent/valores de campo. A atualização de 5 s só TROCA valores.
 
 import { api } from './api.js';
@@ -27,13 +27,11 @@ import { showMessage, clearMessage } from './dom.js';
 import {
   fmt, fmtDec, hhmm, reduced, safeColor, setText,
 } from './util.js';
-import { fmtBitrate } from './monitor-util.js';
 import { openAddLive, openConfigSet } from './dialogs.js';
 import { botaoVisual, cartaoJson } from './visual.js';
 import { editarVisual } from './conjlinks.js';
 import { openExportPng } from './exportpng.js';
-import { fetchResumo, resetResumo, resumoOf, setMonitorOpener } from './monitor-resumo.js';
-import { buildSinalBox, loadSinal, resetSinal, setFoco } from './conjunto-sinal.js';
+import { fetchResumo, resetResumo, resumoOf } from './monitor-resumo.js';
 import { arrastavel, sincronizar } from './arrastar.js';
 import { opcoesOrdem } from './ordem.js';
 
@@ -47,14 +45,10 @@ const ERROR_TEXTS = {
   invalid_response: 'resposta inválida',
 };
 const RANGES = [[5, 'Últimos 5 min'], [30, 'Últimos 30 min'], [60, 'Última hora'], [120, 'Últimas 2 horas'], ['sessao', 'Toda a live']];
-const SINAL_TXT = /** @type {Record<string, string>} */ ({ atencao: 'Atenção', ruim: 'Ruim', sem_sinal: 'Sem sinal', sem_dados: 'Sem dados', inativa: '—' });
 const REMOVER_MS = 10000;
 /** Lives removidas que ainda podem voltar (Desfazer): id -> timer do DELETE. */
 const pendentes = new Map();
 const STEP_TEXT = { 10: '10 s', 30: '30 s', 60: 'minuto' };
-const TABS = /** @type {const} */ ([['publico', 'Público'], ['bitrate', 'Bitrate'], ['latencia', 'Latência']]);
-/** @type {'publico' | 'bitrate' | 'latencia'} */
-let tab = 'publico';
 
 /** @typedef {ReturnType<typeof buildLive>} LiveItem */
 
@@ -73,7 +67,6 @@ let navigateTo = () => {};
 /** @param {(route: import('./store.js').Route) => void} fn */
 export function setNavigator(fn) {
   navigateTo = fn;
-  setMonitorOpener((setId) => navigateTo({ screen: 'monitor', setId, focus: null, userId: state.route.userId ?? null }));
 }
 
 /** @param {HTMLElement} node @param {string} text */
@@ -146,53 +139,32 @@ export function initConjunto() {
   R.svg.setAttribute('aria-label', 'Gráfico de linha de espectadores e likes');
   R.tip = h('div', { class: 'tip', hidden: true });
   R.range.addEventListener('change', () => void changeRange());
-  // abas Público | Bitrate | Latência (Público = gráfico de sempre; as outras desenham o sinal das lives)
   R.titleTxt = h('span', { id: 'chartTitle' }, 'Espectadores e likes');
-  R.tabBtns = new Map(TABS.map(([id, text]) => [id, h('button', { type: 'button', class: 'seg-btn', id: `tab-${id}`, 'data-tab': id, 'aria-pressed': String(id === tab), text })]));
-  R.tabs = h('div', { class: 'seg chart-tabs', id: 'chartTabs', role: 'group', 'aria-label': 'Dado do gráfico' }, ...R.tabBtns.values());
-  for (const [id, btn] of R.tabBtns) btn.addEventListener('click', () => void setTab(id));
-  R.tabs.addEventListener('keydown', (/** @type {KeyboardEvent} */ ev) => {
-    const btns = [...R.tabBtns.values()];
-    const at = btns.indexOf(/** @type {any} */ (document.activeElement));
-    const to = ev.key === 'ArrowRight' ? at + 1 : ev.key === 'ArrowLeft' ? at - 1 : ev.key === 'Home' ? 0 : ev.key === 'End' ? btns.length - 1 : null;
-    if (at < 0 || to === null) return;
-    ev.preventDefault();
-    btns[(to + btns.length) % btns.length].focus();
-  });
-  R.sinalBox = buildSinalBox();
-  R.sigBig = h('span', { class: 'num v big', id: 'sigBig' });
-  R.sigBigLabel = h('div', { class: 'stat-sub', id: 'sigBigLabel' });
-  R.sigSide = h('span', { class: 'num', id: 'sigSide' });
   R.pubMain = h('div', { class: 'kpi', id: 'kpiViewers' }, h('small', { text: 'Espectadores agora' }), h('div', { class: 'kpi-v' }, R.kViewers, R.tViewers));
   R.pubSide = h('div', { class: 'kpi', id: 'kpiPico' }, h('small', { text: 'Pico no período' }), h('div', { class: 'kpi-v' }, R.kMax), h('span', { class: 'kpi-s' }, 'média ', R.kAvg));
   R.kSinal = h('b', { class: 'num', id: 'kSinal' });
   R.kSinalSub = h('span', { class: 'kpi-s', id: 'kSinalSub' });
-  R.kpiSinal = h('button', { type: 'button', class: 'kpi kpi-link', id: 'kpiSinal', 'aria-label': 'Abrir o sinal das lives' }, h('small', { text: 'Sinal' }), h('div', { class: 'kpi-v' }, R.kSinal), R.kSinalSub);
+  R.kpiSinal = h('button', { type: 'button', class: 'kpi kpi-link', id: 'kpiSinal', 'aria-label': 'Abrir o sinal dos encoders' }, h('small', { text: 'Sinal' }), h('div', { class: 'kpi-v' }, R.kSinal), R.kSinalSub);
   R.kpiSinal.addEventListener('click', () => navigateTo({ screen: 'monitor', setId: state.route.setId, focus: null, userId: state.route.userId ?? null }));
   R.kpis = h('div', { class: 'kpis', id: 'setKpis' }, R.pubMain, R.goalBox, R.pubSide, R.kpiSinal);
-  R.sigMain = h('div', { class: 'stat-main', hidden: true }, h('div', { class: 'value' }, R.sigBig), R.sigBigLabel);
-  R.sigSideBox = h('div', { class: 'stat-side', hidden: true }, h('span', null, R.sigSide));
   R.legendPub = h('div', { class: 'legend' },
     h('span', null, h('i', { class: 'lg views' }), 'Espectadores'),
     h('span', null, h('i', { class: 'lg likes' }), 'Likes'));
-  R.legendSig = h('div', { class: 'legend', id: 'sigLegend', hidden: true });
   R.pubBox = h('div', { class: 'chart-box' }, R.svg, R.tip);
-  R.sinalBox.root.hidden = true;
   const chartCard = h('div', { class: 'card glow-card acc-indigo b-chart', id: 'cardChart' },
-    h('div', { class: 'card-title' }, R.titleTxt, R.tabs, live('ao vivo')),
+    h('div', { class: 'card-title' }, R.titleTxt, live('ao vivo')),
     h('div', { class: 'stat-row' },
-      R.sigMain, R.sigSideBox,
-      h('div', { class: 'card-tools' }, R.legendPub, R.legendSig, R.range, R.exportBtn)),
+      h('div', { class: 'card-tools' }, R.legendPub, R.range, R.exportBtn)),
     h('div', { class: 'chart-sub' }, R.lineTip, R.lineSub, R.tChart, R.stopped),
-    R.pubBox, R.sinalBox.root);
+    R.pubBox);
 
-  // tabela única de lives: uma linha por live (espectadores, participação, sinal e ⋯); a ordem é por arrasto (D67)
+  // tabela única de lives: uma linha por live (espectadores, participação e ⋯); a ordem é por arrasto (D67)
   R.list = h('div', { class: 'lives', id: 'livesList', role: 'list', 'aria-label': 'Lives do conjunto' });
   arrastavel(R.list, opcoesOrdem((el) => el.querySelector('.live-heading')?.textContent || 'Live'));
   R.empty = h('p', { class: 'empty', text: 'Este conjunto ainda não tem lives. Use Adicionar live, acima.', hidden: true });
   R.livesHead = h('div', { class: 'live-row live-head', 'aria-hidden': 'true' },
     h('span'), h('span', { text: 'Live' }), h('span', { class: 'c-status', text: 'Estado' }), h('span', { class: 'cell-num', text: 'Agora' }),
-    h('span', { class: 'cell-num c-likes', text: 'Likes' }), h('span', { class: 'c-share', text: 'Participação' }), h('span', { class: 'c-sinal', text: 'Sinal' }), h('span'), h('span'));
+    h('span', { class: 'cell-num c-likes', text: 'Likes' }), h('span', { class: 'c-share', text: 'Participação' }), h('span'), h('span'));
   R.cardLives = h('div', { class: 'card b-wide', id: 'cardLives' },
     h('div', { class: 'card-title' }, h('span', { class: 'title-row' }, 'Lives'), h('span', { class: 'hint so-pc', text: 'arraste para reordenar' })),
     R.livesHead, R.list, R.empty);
@@ -225,9 +197,6 @@ export function resetConjunto() {
   if (R.title) { R.title.textContent = ''; R.sub.textContent = ''; }
   if (R.tip) R.tip.hidden = true;
   resetResumo();
-  resetSinal();
-  tab = 'publico';
-  syncTab();
 }
 
 /** @returns {Promise<import('./api.js').ApiResponse[]>} */
@@ -237,45 +206,12 @@ export async function fetchExtra() {
   const range = state.range;
   const [resp, resumo] = await Promise.all([
     api('GET', `/api/admin/sets/${id}/history?range=${range}`),
-    hasFeature('monitor') ? fetchResumo(id).catch(() => null) : Promise.resolve(null), // monitor fora do ar não derruba a tela: o cartão avisa (D63: sem o recurso nem pergunta)
+    hasFeature('monitor') ? fetchResumo(id).catch(() => null) : Promise.resolve(null), // monitor fora do ar não derruba a tela (D63: sem o recurso nem pergunta)
   ]);
   if (resp.ok && resp.data && Array.isArray(resp.data.points) && state.range === range) {
     state.hist.set(id, { range, data: resp.data });
   }
-  const lost = tab !== 'publico' ? await loadSinal(/** @type {any} */ (setById(id)), false) : null; // aba do sinal: séries do mesmo período
-  return [resp, ...(resumo ? [resumo] : []), ...(lost ? [lost] : [])];
-}
-
-/** Reflete a aba escolhida (botões, título, números, legenda, ferramentas e a caixa do gráfico). */
-function syncTab() {
-  if (!R.tabBtns) return;
-  const pub = tab === 'publico';
-  for (const [id, btn] of R.tabBtns) btn.setAttribute('aria-pressed', String(id === tab));
-  setTxt(R.titleTxt, pub ? 'Espectadores e likes' : tab === 'bitrate' ? 'Bitrate das lives' : 'Latência das lives'); // o cabeçalho não se reorganiza
-  R.legendPub.hidden = !pub;
-  R.sigMain.hidden = pub;
-  R.sigSideBox.hidden = pub;
-  R.legendSig.hidden = pub;
-  R.pubBox.hidden = !pub;
-  R.sinalBox.root.hidden = pub;
-  if (!pub) { R.tChart.hidden = true; R.stopped.hidden = true; }
-  /** @type {HTMLButtonElement} */ (R.exportBtn).disabled = !pub;
-  R.exportBtn.title = pub ? '' : 'A exportação em PNG vale para o gráfico de público. Volte à aba Público.';
-}
-
-/** @param {'publico' | 'bitrate' | 'latencia'} next */
-async function setTab(next) {
-  if (next === tab) return;
-  tab = next;
-  chartKey = ''; // ao voltar ao Público o gráfico é redesenhado com o estado atual
-  syncTab();
-  const set = setById(state.route.setId);
-  if (!set) return;
-  renderChart(false); // Público: redesenha; sinal: desenha o que já existe (ou "Carregando")
-  if (tab === 'publico') return;
-  const lost = await loadSinal(set, false);
-  if (lost) { sessionLost(); return; }
-  if (tab !== 'publico') renderChart(false);
+  return [resp, ...(resumo ? [resumo] : [])];
 }
 
 async function changeRange() {
@@ -297,7 +233,6 @@ async function changeRange() {
 /** @param {boolean} first */
 function renderChart(first) {
   const set = setById(state.route.setId);
-  if (tab !== 'publico') { renderSinal(set); return; }
   const hs = set ? state.hist.get(set.id) : null;
   const data = hs && hs.range === state.range ? hs.data : null;
   const pts = data ? data.points : [];
@@ -380,8 +315,7 @@ function buildLive(live, set) {
   const lV = h('span', { class: 'num v' });
   const lSmall = h('small');
   const fill = h('i');
-  const expand = h('button', { type: 'button', class: 'expand' }, icon('down', 12));
-  const sinal = h('span', { class: 'sig-pill' });
+  const expand = h('button', { type: 'button', class: 'expand' }, icon('down', 12), h('span', { class: 'expand-txt', text: 'Links' }));
   const pctTxt = h('small', { class: 'num' });
   const lapis = h('button', { type: 'button', class: 'lapis lapis-sm', 'aria-haspopup': 'dialog', 'aria-expanded': 'false', title: 'Editar a meta desta live' }, icon('pencil', 12));
   lapis.addEventListener('click', (ev) => {
@@ -397,7 +331,6 @@ function buildLive(live, set) {
     h('span', { class: 'cell-num' }, vV, h('small', { text: 'espectadores' })),
     h('span', { class: 'cell-num c-likes' }, lV, lSmall, lapis),
     h('span', { class: 'c-share' }, h('span', { class: 'bar' }, fill), pctTxt),
-    h('span', { class: 'c-sinal' }, sinal),
     mais,
     expand);
 
@@ -417,6 +350,7 @@ function buildLive(live, set) {
         : { valor: st && typeof st.viewers === 'number' ? st.viewers : 0, plataformas: [{ platform: cur.platform, viewers: st && st.viewers ? st.viewers : 0 }] };
       editarVisual({ tipo: 'live', obj: cur, metrica, valores });
     }), item.lastElementChild);
+    if (item.lastElementChild) item.lastElementChild.classList.add('btn-primary'); // Copiar cheio, como nos cartões da aba Links
     linksBox.appendChild(item);
   }
   let jsonKey = '';
@@ -474,8 +408,9 @@ function buildLive(live, set) {
   mais.addEventListener('click', (ev) => {
     ev.stopPropagation();
     abrirMenu(mais, [
-      ...liveEndpoints(id).map((ep) => ({ texto: `Copiar ${ep.label.toLowerCase()}`, acao: () => void copiarTexto(`${state.publicBase}${ep.path}`) })),
+      ...liveEndpoints(id).map((ep) => ({ texto: `Copiar ${ep.label.replace(/^[A-Z][a-z]/, (m) => m.toLowerCase())}` /* "JSON" continua sigla */, acao: () => void copiarTexto(`${state.publicBase}${ep.path}`) })),
       { texto: 'Links e configurações…', nota: 'visual, nome, meta, cor', acao: () => { if (!col.isOpen()) toggle(); item.scrollIntoView({ behavior: reduced() ? 'auto' : 'smooth', block: 'nearest' }); } },
+      { texto: 'Editar meta', nota: 'meta de likes desta live', acao: () => { const s = setById(cur.set_id); if (s) abrirMeta(mais, escoposMeta(s, id)); } },
       { texto: 'Abrir na plataforma ↗', acao: () => { window.open(cur.url, '_blank', 'noopener'); } },
       { texto: 'Remover live', perigo: true, acao: () => removerComDesfazer(id, liveName(cur), item) },
     ]);
@@ -515,9 +450,8 @@ function buildLive(live, set) {
      * @param {number} index
      * @param {number} totalViewers
      * @param {boolean} animate
-     * @param {any} [sig] linha do resumo do monitor desta live (ou null)
      */
-    update(l, index, totalViewers, animate, sig) {
+    update(l, index, totalViewers, animate) {
       cur = l;
       const st = liveStats(l);
       const color = safeColor(l.color);
@@ -525,12 +459,6 @@ function buildLive(live, set) {
       setTxt(heading, `${index + 1}. ${liveName(l)}`);
       row.dataset.state = st ? String(st.status) : 'aguardando';
       mais.setAttribute('aria-label', `Ações da live ${liveName(l)}`);
-      // sinal (monitor): Bom mostra o bitrate; os outros estados aparecem com o nome
-      const e = sig && typeof sig.estado === 'string' ? sig.estado : null;
-      const bom = e === 'bom' && typeof sig.bitrate_kbps === 'number';
-      setTxt(sinal, bom ? fmtBitrate(sig.bitrate_kbps) : e ? (SINAL_TXT[e] || '—') : '—');
-      sinal.dataset.estado = e || 'sem';
-      row.classList.toggle('sig-alerta', e === 'atencao' || e === 'ruim' || e === 'sem_sinal');
       const detailText = st ? (st.error_code ? `Erro: ${/** @type {Record<string, string>} */ (ERROR_TEXTS)[st.error_code] || st.error_code}` : st.title) : 'Aguardando dados...';
       setTxt(title, detailText || '');
       title.title = detailText || '';
@@ -603,11 +531,9 @@ export function render(first) {
 
   renderChart(animate);
 
-  // tabela única de lives (com o sinal de cada uma, quando o monitor está liberado)
+  // tabela única de lives
   const mon = hasFeature('monitor');
   const resumo = mon ? resumoOf(set.id) : null;
-  /** @type {Map<number, any>} */
-  const sigs = new Map(resumo && Array.isArray(resumo.lives) ? resumo.lives.map((/** @type {any} */ x) => [x.live_id, x]) : []);
   const seen = new Set();
   lives.forEach((l, i) => {
     seen.add(l.id);
@@ -616,7 +542,7 @@ export function render(first) {
       it = buildLive(l, set);
       items.set(l.id, it);
     }
-    it.update(l, i, tot.viewers, animate, sigs.get(l.id) || null);
+    it.update(l, i, tot.viewers, animate);
     it.root.hidden = pendentes.has(l.id); // removida, esperando o Desfazer
   });
   for (const [id, it] of items) {
@@ -624,23 +550,19 @@ export function render(first) {
   }
   sincronizar(R.list, lives.map((l) => /** @type {LiveItem} */ (items.get(l.id)).root)); // (durante um arrasto os filhos ficam com o arrasto)
   R.empty.hidden = lives.some((l) => !pendentes.has(l.id));
-  R.cardLives.classList.toggle('sem-sinal-col', !mon);
-  // número "Sinal" do topo
+  // número "Sinal" do topo: o pior estado dos APARELHOS do conjunto (encoders); sem aparelhos fica neutro, nunca em alerta
   R.kpiSinal.hidden = !mon;
   if (mon) {
-    // só contam as lives com medição (sem dados / inativa não dizem nada sobre a estabilidade)
-    const ls = (resumo && Array.isArray(resumo.lives) ? resumo.lives : [])
+    // só contam os aparelhos com medição (sem dados / desconectado não dizem nada sobre a estabilidade)
+    const ls = (resumo && Array.isArray(resumo.encoders) ? resumo.encoders : [])
       .filter((/** @type {any} */ x) => x && x.estado && x.estado !== 'sem_dados' && x.estado !== 'inativa');
+    const total = resumo && Array.isArray(resumo.encoders) ? resumo.encoders.length : 0;
     const bons = ls.filter((/** @type {any} */ x) => x.estado === 'bom').length;
     const ruins = ls.filter((/** @type {any} */ x) => ['atencao', 'ruim', 'sem_sinal'].includes(x.estado)).length;
     setTxt(R.kSinal, ls.length ? `${bons} ${bons === 1 ? 'bom' : 'bons'}` : '—');
-    setTxt(R.kSinalSub, ruins ? `${ruins} ${ruins === 1 ? 'pede' : 'pedem'} atenção ›` : ls.length ? 'tudo estável ›' : 'sem medição ainda');
+    setTxt(R.kSinalSub, ruins ? `${ruins} ${ruins === 1 ? 'pede' : 'pedem'} atenção ›` : ls.length ? 'tudo estável ›' : total ? 'sem leitura agora ›' : 'sem aparelhos ›');
     R.kpiSinal.classList.toggle('alerta', ruins > 0);
   }
-
-  // D63: sem o recurso 'monitor' somem as abas Bitrate/Latência (o gráfico volta ao Público), a coluna e o número do sinal
-  R.tabs.hidden = !mon;
-  if (!mon && tab !== 'publico') { tab = 'publico'; chartKey = ''; syncTab(); }
   applyFocus();
 }
 
@@ -719,30 +641,4 @@ function applyFocus() {
 /** Para a navegação poder repetir o foco (o mesmo item clicado de novo). */
 export function resetFocus() {
   focusKey = '';
-}
-
-/** Aba Bitrate/Latência: números, legenda por live, texto de apoio e gráfico (mesmo período do seletor). @param {any} set */
-function renderSinal(set) {
-  if (!set) return;
-  /** @type {HTMLButtonElement} */ (R.range).value = String(state.range);
-  const v = R.sinalBox.update(set, /** @type {'bitrate' | 'latencia'} */ (tab));
-  setTxt(R.sigBig, v.big);
-  setTxt(R.sigBigLabel, v.bigLabel);
-  setTxt(R.sigSide, v.side);
-  setTxt(R.lineSub, v.sub);
-  setInfoTip(R.lineTip, v.sub);
-  R.tChart.hidden = true;
-  R.stopped.hidden = true;
-  const key = JSON.stringify(v.legend);
-  if (R.legendSig.dataset.key !== key) {
-    R.legendSig.dataset.key = key;
-    R.legendSig.replaceChildren(...v.legend.map((l) => {
-      const dot = h('i', { class: 'lg' });
-      setStyle(dot, { background: l.color });
-      // cada item é um botão de foco: destaca a live no gráfico e esmaece as outras (de novo = todas)
-      const b = h('button', { type: 'button', class: 'lg-foco', 'data-live': String(l.id), 'aria-pressed': String(l.foco), title: l.foco ? 'Mostrar todas as lives' : `Destacar ${l.name}` }, dot, l.name);
-      b.addEventListener('click', () => { setFoco(l.id); const s = setById(state.route.setId); if (s) renderSinal(s); });
-      return b;
-    }));
-  }
 }

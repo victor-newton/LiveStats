@@ -162,6 +162,39 @@ export function subsCards(animate) {
 }
 
 /**
+ * Resumo do contador para o Início: canal, número grande e variação, com o botão para a aba Contador (que tem o
+ * gráfico, o "Hoje" e os links). Não repete os cartões da aba.
+ * @param {boolean} animate
+ * @returns {HTMLElement}
+ */
+export function subsResumo(animate) {
+  const c = state.counter;
+  const ch = c && c.channel;
+  const sub = state.subHist;
+  const subs = subsNow();
+  const days = sub && Array.isArray(sub.days) ? sub.days : [];
+  const todayGain = sub && typeof sub.today_gain === 'number' ? sub.today_gain : null;
+  const total = days.length > 1 && typeof days[0].value === 'number' && typeof days[days.length - 1].value === 'number' ? days[days.length - 1].value - days[0].value : null;
+  const sign = (/** @type {number} */ n) => `${n >= 0 ? '+' : '−'}${fmt(Math.abs(n))}`;
+  const big = h('div', { class: 'subs-big num', 'data-subs': '' });
+  setText(big, subs === null ? DASH : fmt(subs), animate);
+  const partes = [];
+  if (total !== null) partes.push(`${sign(total)} em 7 dias`);
+  if (todayGain !== null) partes.push(`${sign(todayGain)} hoje`);
+  const ver = h('button', { type: 'button', class: 'btn btn-sm', id: 'btnVerContador', text: 'Ver no Contador' });
+  ver.addEventListener('click', () => document.getElementById('nav-inscritos')?.click());
+  return h('div', { class: 'card glow-card acc-yt subs-card b-hero' },
+    h('div', { class: 'channel' },
+      h('span', { class: 'avatar', text: ch && ch.name ? String(ch.name).trim().slice(0, 1).toUpperCase() : 'YT' }),
+      h('div', { class: 'who' },
+        h('strong', { class: 'channel-name', text: ch && ch.name ? String(ch.name) : 'Canal detectado pelos cookies' }),
+        h('div', { class: 'count mono channel-id', text: ch && ch.id ? String(ch.id) : 'ainda não detectado' }))),
+    big,
+    h('div', { class: 'count', text: partes.length ? partes.join(' · ') : 'aguardando a primeira leitura' }),
+    h('div', { class: 'actions' }, ver));
+}
+
+/**
  * Terminal da atividade do mestre (D52): quem fez o quê, em quem, com que detalhe. Do mais antigo (em cima) ao mais
  * recente (embaixo). Texto sempre como textContent.
  * @param {any[]} events do mais recente para o mais antigo (como vem da api)

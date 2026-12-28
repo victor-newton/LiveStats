@@ -110,7 +110,7 @@ export function initConta() {
     if (r === 'ligado') toast('Vou avisar neste navegador quando um sinal cair');
   });
   const avisos = h('div', { class: 'card glow-card acc-cyan', id: 'acAvisos' },
-    h('div', { class: 'card-h' }, titleTip('h2', 'Avisos neste navegador', 'O navegador avisa quando o sinal de uma live do conjunto aberto cai. Vale só aqui, enquanto o painel estiver aberto. Nada é enviado a lugar nenhum.')),
+    h('div', { class: 'card-h' }, titleTip('h2', 'Avisos neste navegador', 'O navegador avisa quando o sinal de um aparelho (encoder) do conjunto aberto cai. Vale só aqui, enquanto o painel estiver aberto. Nada é enviado a lugar nenhum.')),
     h('div', { class: 'ctl-linha' }, h('span', { text: avisoSuportado() ? 'Avisar quando um sinal cair' : 'Este navegador não mostra avisos' }), avisoSw), avisoMsg);
 
   byId('scr-conta').replaceChildren(
